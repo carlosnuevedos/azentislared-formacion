@@ -1,10 +1,32 @@
 from pathlib import Path
+import json
+import time
 import urllib.parse
+import urllib.request
 import streamlit as st
 import streamlit.components.v1 as components
 
 TITULO_PORTAL = "FORMACIÓN AZENTIS LA RED"
 LOGO_FILENAME = "AZENTIS-SIN-FONDO.png"
+
+# URL de tu Web App de Google Apps Script (con fallback a Secrets si existe)
+DEFAULT_GOOGLE_SCRIPT_URL = (
+    "https://script.google.com/macros/s/"
+    "AKfycbymSsID4eT_e-1cJRtDOHk6LOYww7HdLkjQU02ie6npsLWh9p7KqPBVuW03kHNJVbwOXA/exec"
+)
+try:
+    GOOGLE_SCRIPT_URL = st.secrets.get("GOOGLE_SCRIPT_URL", DEFAULT_GOOGLE_SCRIPT_URL)
+except Exception:
+    GOOGLE_SCRIPT_URL = DEFAULT_GOOGLE_SCRIPT_URL
+
+# Edita aquí la lista de compañeros
+COMPANEROS = [
+    "Carlos Alías",
+    "Compañero 1",
+    "Compañero 2",
+    "Compañero 3",
+]
+OPCION_OTRO = "Otro (escribir nombre)"
 
 _logo_file = Path(LOGO_FILENAME)
 _page_icon = str(_logo_file) if _logo_file.exists() else "📦"
@@ -49,6 +71,44 @@ MODULOS = [
     },
 ]
 
+
+def _registrar_en_sheets(evento: str, modulo: str = "", leccion: str = "", segundos: float = 0) -> None:
+    if not GOOGLE_SCRIPT_URL:
+        return
+    usuario = st.session_state.get("usuario", "")
+    if not usuario:
+        return
+    payload = json.dumps({
+        "nombre": usuario,
+        "evento": evento,
+        "modulo": modulo,
+        "leccion": leccion,
+        "segundos": round(max(segundos, 0), 1),
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        GOOGLE_SCRIPT_URL,
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5):
+            pass
+    except Exception:
+        pass
+
+
+def _cerrar_tiempo_leccion_actual(evento: str = "TIEMPO_LECCION") -> None:
+    inicio_lec = st.session_state.get("inicio_leccion_ts")
+    info_lec = st.session_state.get("leccion_activa_info")
+    if inicio_lec and info_lec:
+        elapsed = time.time() - inicio_lec
+        if elapsed >= 2:
+            _registrar_en_sheets(evento, info_lec[0], info_lec[1], elapsed)
+    st.session_state.inicio_leccion_ts = None
+    st.session_state.leccion_activa_info = None
+
+
 st.markdown(
     """
     <style>
@@ -59,7 +119,6 @@ st.markdown(
             -webkit-tap-highlight-color: transparent;
         }
 
-        /* Ocultar barra lateral y su botón de despliegue */
         [data-testid="stSidebar"],
         [data-testid="collapsedControl"],
         [data-testid="stSidebarCollapseButton"] {
@@ -85,7 +144,6 @@ st.markdown(
             margin-bottom: 0.9rem;
         }
 
-        /* Barra fija superior izquierda para ← y Inicio */
         .fixed-nav-bar {
             position: fixed;
             top: 3.85rem;
@@ -330,7 +388,6 @@ st.markdown(
             }
         }
 
-        /* Botón flotante para volver arriba por encima de "Manage app" */
         .btn-flotante-arriba {
             position: fixed;
             bottom: 84px;
@@ -427,9 +484,11 @@ def _render_header() -> None:
             unsafe_allow_html=True,
         )
     with col_chip:
+        usuario = st.session_state.get("usuario")
         total_lecciones = sum(len(m["lecciones"]) for m in MODULOS)
+        chip_txt = f"👤 {usuario}" if usuario else f"{len(MODULOS)} secciones · {total_lecciones} vídeos"
         st.markdown(
-            f'<div style="text-align:right;"><span class="portal-chip">{len(MODULOS)} secciones · {total_lecciones} vídeos</span></div>',
+            f'<div style="text-align:right;"><span class="portal-chip">{chip_txt}</span></div>',
             unsafe_allow_html=True,
         )
     st.markdown("</div>", unsafe_allow_html=True)
@@ -518,6 +577,10 @@ def _render_video_vimeo(url: str, clave_leccion: str) -> None:
 
 
 def _init_state() -> None:
+    st.session_state.setdefault("usuario", "")
+    st.session_state.setdefault("inicio_sesion_ts", None)
+    st.session_state.setdefault("inicio_leccion_ts", None)
+    st.session_state.setdefault("leccion_activa_info", None)
     st.session_state.setdefault("vista", "inicio")
     st.session_state.setdefault("modulo_idx", 0)
     st.session_state.setdefault("leccion_idx", 0)
@@ -527,6 +590,7 @@ def _init_state() -> None:
 def _consumir_navegacion_y_eventos() -> None:
     nav = st.query_params.get("nav")
     if nav in ("back", "home"):
+        _cerrar_tiempo_leccion_actual("SALIDA_LECCION")
         vista_actual = st.session_state.get("vista", "inicio")
         modulo_actual = st.session_state.get("modulo_idx", 0)
         if nav == "home":
@@ -542,12 +606,16 @@ def _consumir_navegacion_y_eventos() -> None:
 
     ended_key = st.query_params.get("ended_lesson")
     if ended_key:
-        st.session_state.completadas.add(ended_key)
+        if ended_key not in st.session_state.completadas:
+            st.session_state.completadas.add(ended_key)
+            _cerrar_tiempo_leccion_actual("VIDEO_COMPLETADO")
         st.session_state[f"chk_{ended_key}"] = True
         st.query_params.pop("ended_lesson", None)
 
 
 def _ir_a_vista(vista: str, modulo_idx: int | None = None, leccion_idx: int | None = None) -> None:
+    if st.session_state.vista == "leccion":
+        _cerrar_tiempo_leccion_actual("SALIDA_LECCION")
     st.session_state.vista = vista
     if modulo_idx is not None:
         st.session_state.modulo_idx = modulo_idx
@@ -575,6 +643,41 @@ def _render_barra_fija_nav(vista_actual: str) -> None:
 
 _init_state()
 _consumir_navegacion_y_eventos()
+
+# Pantalla previa: selección o escritura de nombre
+if not st.session_state.usuario:
+    _render_header()
+    st.markdown(
+        """
+        <div class="access-shell" style="max-width:620px;margin:0 auto;">
+            <div class="portal-eyebrow">Registro de asistencia</div>
+            <h2 class="access-heading" style="margin-bottom:6px;">Identifícate para acceder</h2>
+            <p class="access-desc" style="margin-bottom:18px;">
+                Selecciona tu nombre en la lista o escribe el tuyo para registrar tu tiempo en la formación.
+            </p>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    opciones = ["-- Selecciona tu nombre --"] + COMPANEROS + [OPCION_OTRO]
+    seleccion = st.selectbox("Nombre", opciones, label_visibility="collapsed")
+    nombre_final = ""
+    if seleccion == OPCION_OTRO:
+        nombre_final = st.text_input("Escribe tu nombre y apellido", placeholder="Ej: Juan Pérez").strip()
+    elif seleccion != "-- Selecciona tu nombre --":
+        nombre_final = seleccion
+
+    if st.button("Entrar a la formación", type="primary", use_container_width=True):
+        if nombre_final:
+            st.session_state.usuario = nombre_final
+            st.session_state.inicio_sesion_ts = time.time()
+            _registrar_en_sheets("INICIO_SESION", segundos=0)
+            st.rerun()
+        else:
+            st.warning("Por favor, selecciona o escribe tu nombre antes de entrar.")
+
+    st.markdown("</div>", unsafe_allow_html=True)
+    st.stop()
 
 vista = st.session_state.vista
 modulo_idx = min(max(st.session_state.modulo_idx, 0), len(MODULOS) - 1)
@@ -634,6 +737,15 @@ if vista == "inicio":
             ):
                 _ir_a_vista("modulo", modulo_idx=idx)
 
+    st.write("")
+    if st.button("🚪 Finalizar sesión y guardar tiempo total", use_container_width=False):
+        total_seg = time.time() - (st.session_state.inicio_sesion_ts or time.time())
+        _registrar_en_sheets("FIN_SESION", segundos=total_seg)
+        st.session_state.usuario = ""
+        st.session_state.inicio_sesion_ts = None
+        st.session_state.completadas = set()
+        st.rerun()
+
     st.markdown("</div>", unsafe_allow_html=True)
 
 elif vista == "modulo":
@@ -684,6 +796,10 @@ elif vista == "leccion":
     leccion = lecciones[leccion_idx]
     clave = f"{modulo['id']}:{leccion['id']}"
 
+    if st.session_state.leccion_activa_info != (modulo["titulo"], leccion["titulo"]):
+        st.session_state.inicio_leccion_ts = time.time()
+        st.session_state.leccion_activa_info = (modulo["titulo"], leccion["titulo"])
+
     st.markdown(
         f"""
         <div class="access-shell">
@@ -700,9 +816,10 @@ elif vista == "leccion":
         value=(clave in st.session_state.completadas),
         key=f"chk_{clave}",
     )
-    if marcado:
+    if marcado and clave not in st.session_state.completadas:
         st.session_state.completadas.add(clave)
-    else:
+        _cerrar_tiempo_leccion_actual("VIDEO_MARCADO_REVISADO")
+    elif not marcado:
         st.session_state.completadas.discard(clave)
 
     st.write("")
