@@ -828,11 +828,6 @@ def _render_video_vimeo(url: str, clave_leccion: str) -> None:
                     const player = new Vimeo.Player(iframe);
                     player.ready().then(function() {{
                         player.on("ended", dispararFin);
-                        player.on("timeupdate", function(info) {{
-                            if (info && typeof info.percent === "number" && info.percent >= 0.98) {{
-                                dispararFin();
-                            }}
-                        }});
                     }}).catch(function() {{}});
                 }} catch (e) {{}}
             }}
@@ -840,7 +835,7 @@ def _render_video_vimeo(url: str, clave_leccion: str) -> None:
     </script>
     """
     st.markdown('<div class="player-shell">', unsafe_allow_html=True)
-    components.html(html, height=330)
+    components.html(html, height=330, key=f"vimeo_{clave_leccion}")
     st.markdown("</div>", unsafe_allow_html=True)
     st.markdown(
         """
@@ -926,13 +921,13 @@ def _consumir_navegacion_y_eventos() -> None:
                             st.session_state.vista = "leccion"
                             break
                     break
-        if ended_key not in st.session_state.completadas:
-            st.session_state.completadas.add(ended_key)
-            _guardar_progreso_sheets(st.session_state.get("usuario", ""), st.session_state.completadas)
+        st.session_state.completadas.add(ended_key)
+        _guardar_progreso_sheets(st.session_state.get("usuario", ""), st.session_state.completadas)
         usuario_act = st.session_state.get("usuario", "")
         if usuario_act:
             st.session_state[f"chk_{usuario_act}_{ended_key}"] = True
         st.query_params.pop("ended_lesson", None)
+        st.rerun()
 
 
 def _ir_a_vista(vista: str, modulo_idx: int | None = None, leccion_idx: int | None = None) -> None:
