@@ -835,7 +835,7 @@ def _render_video_vimeo(url: str, clave_leccion: str) -> None:
     </script>
     """
     st.markdown('<div class="player-shell">', unsafe_allow_html=True)
-    components.html(html, height=330, key=f"vimeo_{clave_leccion}")
+    components.html(html, height=330)
     st.markdown("</div>", unsafe_allow_html=True)
     st.markdown(
         """
