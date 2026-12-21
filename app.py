@@ -22,9 +22,17 @@ except Exception:
 # Edita aquí la lista de compañeros
 COMPANEROS = [
     "Carlos Alías",
-    "Compañero 1",
-    "Compañero 2",
-    "Compañero 3",
+    "Raúl",
+    "Carlos Díaz",
+    "M. José",
+    "David",
+    "Daniel Rivas",
+    "Álvaro",
+    "Andreu",
+    "J.A. Lara",
+    "J.A. Vega",
+    "Samuel",
+    "Sergio",
 ]
 OPCION_OTRO = "Otro (escribir nombre)"
 
