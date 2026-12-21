@@ -1,4 +1,5 @@
 from pathlib import Path
+import urllib.parse
 import streamlit as st
 import streamlit.components.v1 as components
 
@@ -84,26 +85,42 @@ st.markdown(
             margin-bottom: 0.9rem;
         }
 
-        /* Barra fija superior para ← y 🏠 Inicio */
+        /* Barra fija superior izquierda para ← y Inicio */
         .fixed-nav-bar {
             position: fixed;
-            top: 0.65rem;
+            top: 3.85rem;
             left: 1rem;
-            z-index: 99950;
+            z-index: 999999;
             display: inline-flex;
             align-items: center;
             gap: 8px;
-            background: rgba(255, 255, 255, 0.96);
+            background: rgba(255, 255, 255, 0.98);
             backdrop-filter: blur(12px);
-            border: 1.5px solid rgba(2, 132, 199, 0.35);
-            border-radius: 16px;
+            border: 1.5px solid #0284c7;
+            border-radius: 14px;
             padding: 6px 10px;
-            box-shadow: 0 10px 26px rgba(15, 23, 42, 0.14);
+            box-shadow: 0 10px 24px rgba(15, 23, 42, 0.16);
         }
-        .fixed-nav-bar .stButton > button {
-            min-height: 38px !important;
-            padding: 0 12px !important;
-            white-space: nowrap !important;
+        .fixed-nav-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            min-height: 36px;
+            padding: 0 12px;
+            border-radius: 10px;
+            font-size: 0.9rem;
+            font-weight: 700;
+            text-decoration: none !important;
+            color: #0f172a !important;
+            background: #f0f9ff;
+            border: 1px solid #bae6fd;
+            transition: background 0.15s ease, transform 0.15s ease;
+        }
+        .fixed-nav-btn:hover {
+            background: #0284c7;
+            color: #ffffff !important;
+            transform: translateY(-1px);
         }
 
         .portal-banner {
@@ -312,7 +329,7 @@ st.markdown(
             justify-content: center;
             box-shadow: 0 10px 24px rgba(2, 132, 199, 0.38);
             border: 2px solid #ffffff;
-            z-index: 99999;
+            z-index: 999999;
             cursor: pointer;
             transition: transform 0.18s ease, box-shadow 0.18s ease;
         }
@@ -323,11 +340,11 @@ st.markdown(
 
         @media (max-width: 680px) {
             .block-container {
-                padding-top: 4.7rem;
+                padding-top: 5.1rem;
             }
             .fixed-nav-bar {
-                top: 0.5rem;
-                left: 0.65rem;
+                top: 3.75rem;
+                left: 0.75rem;
             }
             .portal-banner {
                 flex-direction: column;
@@ -410,20 +427,18 @@ def _render_boton_flotante_arriba() -> None:
                 btn.addEventListener("click", function(e) {
                     e.preventDefault();
                     const targets = [
-                        window.parent.document.querySelector('[data-testid="stAppViewContainer"]'),
-                        window.parent.document.querySelector('section.main'),
-                        window.parent.document.scrollingElement,
-                        window.parent.document.documentElement,
-                        window.parent.document.body
+                        document.querySelector('[data-testid="stAppViewContainer"]'),
+                        document.querySelector('section.main'),
+                        document.scrollingElement,
+                        document.documentElement,
+                        document.body
                     ];
                     targets.forEach(function(el) {
                         if (el && typeof el.scrollTo === "function") {
                             el.scrollTo({ top: 0, behavior: "smooth" });
                         }
                     });
-                    if (window.parent && typeof window.parent.scrollTo === "function") {
-                        window.parent.scrollTo({ top: 0, behavior: "smooth" });
-                    }
+                    window.scrollTo({ top: 0, behavior: "smooth" });
                 });
             })();
         </script>
@@ -481,7 +496,22 @@ def _init_state() -> None:
     st.session_state.setdefault("completadas", set())
 
 
-def _consumir_evento_fin_video() -> None:
+def _consumir_navegacion_y_eventos() -> None:
+    nav = st.query_params.get("nav")
+    if nav in ("back", "home"):
+        vista_actual = st.session_state.get("vista", "inicio")
+        modulo_actual = st.session_state.get("modulo_idx", 0)
+        if nav == "home":
+            st.session_state.vista = "inicio"
+        elif nav == "back":
+            if vista_actual == "leccion":
+                st.session_state.vista = "modulo"
+                st.session_state.modulo_idx = modulo_actual
+            else:
+                st.session_state.vista = "inicio"
+        st.query_params.pop("nav", None)
+        st.rerun()
+
     ended_key = st.query_params.get("ended_lesson")
     if ended_key:
         st.session_state.completadas.add(ended_key)
@@ -498,47 +528,25 @@ def _ir_a_vista(vista: str, modulo_idx: int | None = None, leccion_idx: int | No
     st.rerun()
 
 
-def _render_barra_superior_nav(vista_actual: str, modulo_idx_actual: int) -> None:
+def _render_barra_fija_nav(vista_actual: str) -> None:
     if vista_actual == "inicio":
         return
 
-    st.markdown('<div class="fixed-nav-bar" id="fixed-nav-bar">', unsafe_allow_html=True)
-    col_back, col_home = st.columns([0.42, 0.58], gap="small")
-    with col_back:
-        if st.button("←", key="top_arrow_back", help="Volver atrás", use_container_width=True):
-            if vista_actual == "leccion":
-                _ir_a_vista("modulo", modulo_idx=modulo_idx_actual)
-            else:
-                _ir_a_vista("inicio")
-    with col_home:
-        if st.button("🏠 Inicio", key="top_btn_home", use_container_width=True):
-            _ir_a_vista("inicio")
-    st.markdown("</div>", unsafe_allow_html=True)
-
-    # Mueve el contenedor de Streamlit que envuelve los botones a .fixed-nav-bar
-    # para que position: fixed afecte a ambos botones reales al hacer scroll.
-    components.html(
-        """
-        <script>
-            (function() {
-                const doc = window.parent.document;
-                const bar = doc.getElementById("fixed-nav-bar");
-                if (!bar) return;
-                const block = bar.closest('[data-testid="stVerticalBlock"]');
-                if (!block) return;
-                const next = block.nextElementSibling;
-                if (next && next.querySelector('button') && !bar.contains(next)) {
-                    bar.appendChild(next);
-                }
-            })();
-        </script>
+    back_href = "?" + urllib.parse.urlencode({"nav": "back"})
+    home_href = "?" + urllib.parse.urlencode({"nav": "home"})
+    st.markdown(
+        f"""
+        <div class="fixed-nav-bar" role="navigation" aria-label="Navegación fija">
+            <a class="fixed-nav-btn" href="{back_href}" target="_self" title="Volver atrás">←</a>
+            <a class="fixed-nav-btn" href="{home_href}" target="_self" title="Volver al inicio">🏠 Inicio</a>
+        </div>
         """,
-        height=0,
+        unsafe_allow_html=True,
     )
 
 
 _init_state()
-_consumir_evento_fin_video()
+_consumir_navegacion_y_eventos()
 
 vista = st.session_state.vista
 modulo_idx = min(max(st.session_state.modulo_idx, 0), len(MODULOS) - 1)
@@ -549,7 +557,7 @@ leccion_idx = min(max(st.session_state.leccion_idx, 0), len(lecciones) - 1)
 total_lecciones = sum(len(m["lecciones"]) for m in MODULOS)
 hechas_total = len(st.session_state.completadas)
 
-_render_barra_superior_nav(vista, modulo_idx)
+_render_barra_fija_nav(vista)
 _render_header()
 
 if vista == "inicio":
