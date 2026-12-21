@@ -229,13 +229,14 @@ def _instalar_tracker_navegador(
                     }} catch (e) {{}}
                 }}
 
-                function guardarProgresoBackup(clave) {{
+                function guardarProgresoBackup(nombre, clave) {{
                     try {{
-                        const prev = JSON.parse(parentWin.localStorage.getItem(PROG_KEY) || "[]");
+                        const key = "azentis_prog_" + encodeURIComponent(nombre);
+                        const prev = JSON.parse(parentWin.localStorage.getItem(key) || "[]");
                         const setProg = new Set(Array.isArray(prev) ? prev : []);
                         setProg.add(clave);
                         const arr = Array.from(setProg).sort();
-                        parentWin.localStorage.setItem(PROG_KEY, JSON.stringify(arr));
+                        parentWin.localStorage.setItem(key, JSON.stringify(arr));
                         fetch(cfg.url, {{
                             method: "POST",
                             mode: "no-cors",
@@ -243,7 +244,7 @@ def _instalar_tracker_navegador(
                             headers: {{ "Content-Type": "text/plain;charset=UTF-8" }},
                             body: JSON.stringify({{
                                 tipo: "PROGRESO",
-                                nombre: cfg.usuario,
+                                nombre: nombre,
                                 completadas: arr
                             }})
                         }}).catch(function() {{}});
@@ -278,7 +279,7 @@ def _instalar_tracker_navegador(
                             if (parentWin.sessionStorage.getItem(guardKey) === "1") return;
                             parentWin.sessionStorage.setItem(guardKey, "1");
                         }} catch (e) {{}}
-                        guardarProgresoBackup(d.clave);
+                        guardarProgresoBackup(activeUser, d.clave);
                         try {{
                             const u = new URL(parentWin.location.href);
                             u.searchParams.set("u", activeUser);
@@ -557,6 +558,35 @@ st.markdown(
             font-size: 0.78rem;
             color: #475569;
             white-space: nowrap;
+        }
+
+        .status-done-banner {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 12px 16px;
+            border-radius: 14px;
+            background: #f0fdf4;
+            border: 1px solid #86efac;
+            color: #166534;
+            font-size: 0.9rem;
+            font-weight: 700;
+            margin-bottom: 1rem;
+        }
+        .status-pending-banner {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 12px 16px;
+            border-radius: 14px;
+            background: #f8fafc;
+            border: 1px solid #cbd5e1;
+            color: #334155;
+            font-size: 0.89rem;
+            font-weight: 600;
+            margin-bottom: 1rem;
         }
 
         .player-shell {
@@ -856,6 +886,7 @@ def _init_state() -> None:
     st.session_state.setdefault("modulo_idx", 0)
     st.session_state.setdefault("leccion_idx", 0)
     st.session_state.setdefault("completadas", set())
+    st.session_state.setdefault("aviso_completada", "")
 
 
 def _sincronizar_usuario_y_progreso(usuario: str) -> None:
@@ -882,6 +913,7 @@ def _consumir_navegacion_y_eventos() -> None:
             st.session_state.progreso_cargado_para = ""
             st.session_state.vista = "inicio"
             st.session_state.completadas = set()
+            st.session_state.aviso_completada = ""
             st.query_params.clear()
             st.rerun()
 
@@ -918,9 +950,8 @@ def _consumir_navegacion_y_eventos() -> None:
                             break
                     break
         st.session_state.completadas.add(ended_key)
+        st.session_state.aviso_completada = ended_key
         _guardar_progreso_sheets(usuario_act, st.session_state.completadas)
-        if usuario_act:
-            st.session_state.pop(f"chk_{usuario_act}_{ended_key}", None)
         st.query_params.pop("ended_lesson", None)
         st.rerun()
 
@@ -1110,6 +1141,7 @@ elif vista == "modulo":
 elif vista == "leccion":
     leccion = lecciones[leccion_idx]
     clave = f"{modulo['id']}:{leccion['id']}"
+    esta_revisado = clave in st.session_state.completadas
 
     if st.session_state.leccion_activa_info != (modulo["titulo"], leccion["titulo"]):
         st.session_state.inicio_leccion_ts = time.time()
@@ -1126,19 +1158,17 @@ elif vista == "leccion":
 
     _render_video_vimeo(leccion["url"], clave)
 
-    chk_key = f"chk_{st.session_state.usuario}_{clave}"
-    marcado_actual = st.checkbox(
-        "Marcar este vídeo como revisado",
-        value=(clave in st.session_state.completadas),
-        key=chk_key,
-    )
-    estaba_marcado = clave in st.session_state.completadas
-    if marcado_actual != estaba_marcado:
-        if marcado_actual:
-            st.session_state.completadas.add(clave)
-        else:
-            st.session_state.completadas.discard(clave)
-        _guardar_progreso_sheets(st.session_state.usuario, st.session_state.completadas)
+    if esta_revisado:
+        detalle = " · Guardado en Google Sheets" if st.session_state.aviso_completada == clave else ""
+        st.markdown(
+            f'<div class="status-done-banner"><span>✓ Vídeo marcado como revisado</span><span>{detalle.lstrip(" · ")}</span></div>',
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            '<div class="status-pending-banner"><span>Pendiente de completar</span><span>Se marcará automáticamente al terminar el vídeo</span></div>',
+            unsafe_allow_html=True,
+        )
 
     p_col, n_col = st.columns(2, gap="large")
     with p_col:
