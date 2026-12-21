@@ -275,7 +275,26 @@ st.markdown(
             border-radius: 20px;
             padding: 16px;
             box-shadow: 0 12px 28px rgba(15, 23, 42, 0.08);
-            margin-bottom: 1.2rem;
+            margin-bottom: 0.85rem;
+        }
+
+        .rotate-tip {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 11px 15px;
+            border-radius: 14px;
+            background: #f0f9ff;
+            border: 1px solid #bae6fd;
+            color: #0369a1;
+            font-size: 0.88rem;
+            font-weight: 600;
+            margin-bottom: 1.15rem;
+        }
+        .rotate-icon {
+            font-size: 1.15rem;
+            line-height: 1;
+            flex-shrink: 0;
         }
 
         .stButton > button,
@@ -487,6 +506,15 @@ def _render_video_vimeo(url: str, clave_leccion: str) -> None:
     st.markdown('<div class="player-shell">', unsafe_allow_html=True)
     components.html(html, height=330)
     st.markdown("</div>", unsafe_allow_html=True)
+    st.markdown(
+        """
+        <div class="rotate-tip" role="note">
+            <span class="rotate-icon" aria-hidden="true">🔄</span>
+            <span>Recomendación: activa la rotación automática del teléfono para ver el vídeo en pantalla completa.</span>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 def _init_state() -> None:
