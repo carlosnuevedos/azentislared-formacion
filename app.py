@@ -248,49 +248,6 @@ def _instalar_tracker_navegador(
                     }} catch (e) {{}}
                 }}
 
-                function guardarProgresoBackup(nombre, clave) {{
-                    try {{
-                        const key = progKey(nombre);
-                        const prev = JSON.parse(parentWin.localStorage.getItem(key) || "[]");
-                        const setProg = new Set(Array.isArray(prev) ? prev : []);
-                        setProg.add(clave);
-                        const arr = Array.from(setProg).sort();
-                        parentWin.localStorage.setItem(key, JSON.stringify(arr));
-                        fetch(cfg.url, {{
-                            method: "POST",
-                            mode: "no-cors",
-                            keepalive: true,
-                            headers: {{ "Content-Type": "text/plain;charset=UTF-8" }},
-                            body: JSON.stringify({{
-                                tipo: "PROGRESO",
-                                nombre: nombre,
-                                completadas: arr
-                            }})
-                        }}).catch(function() {{}});
-                    }} catch (e) {{}}
-                }}
-
-                function dispararRerunStreamlit(activeUser, clave) {{
-                    try {{
-                        const btns = Array.from(doc.querySelectorAll("button"));
-                        const syncBtn = btns.find(function(b) {{
-                            return (b.innerText || "").indexOf("__SYNC_ENDED__") !== -1;
-                        }});
-                        if (syncBtn) {{
-                            parentWin.__azentisPendingEndedKey = clave;
-                            syncBtn.click();
-                            return;
-                        }}
-                    }} catch (e) {{}}
-
-                    try {{
-                        const u = new URL(parentWin.location.href);
-                        u.searchParams.set("u", activeUser);
-                        u.searchParams.set("ended_lesson", clave);
-                        parentWin.location.replace(u.toString());
-                    }} catch (e) {{}}
-                }}
-
                 function flush(evento) {{
                     const cur = loadState();
                     if (!cur || !cur.usuario) return;
@@ -309,20 +266,6 @@ def _instalar_tracker_navegador(
 
                 if (!parentWin.__azentisTrackerBound) {{
                     parentWin.__azentisTrackerBound = true;
-
-                    parentWin.addEventListener("message", function(ev) {{
-                        const d = ev && ev.data;
-                        if (!d || d.type !== "AZENTIS_VIMEO_ENDED" || !d.clave) return;
-                        const activeUser = parentWin.__azentisCurrentUser || cfg.usuario;
-                        const guardKey = "azentis_ended_sent_" + activeUser + "_" + d.clave;
-                        try {{
-                            if (parentWin.sessionStorage.getItem(guardKey) === "1") return;
-                            parentWin.sessionStorage.setItem(guardKey, "1");
-                        }} catch (e) {{}}
-
-                        guardarProgresoBackup(activeUser, d.clave);
-                        dispararRerunStreamlit(activeUser, d.clave);
-                    }});
 
                     doc.addEventListener("visibilitychange", function() {{
                         if (doc.hidden) {{
@@ -610,20 +553,6 @@ st.markdown(
             font-weight: 700;
             margin-bottom: 1rem;
         }
-        .status-pending-banner {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 12px;
-            padding: 12px 16px;
-            border-radius: 14px;
-            background: #f8fafc;
-            border: 1px solid #cbd5e1;
-            color: #334155;
-            font-size: 0.89rem;
-            font-weight: 600;
-            margin-bottom: 1rem;
-        }
 
         .player-shell {
             background: #ffffff;
@@ -674,15 +603,6 @@ st.markdown(
             border: none !important;
             color: #ffffff !important;
             box-shadow: 0 8px 18px rgba(2, 132, 199, 0.24) !important;
-        }
-
-        /* Botón puente oculto para sincronizar fin de vídeo sin recargar toda la página */
-        div[data-testid="stElementContainer"]:has(button:contains("__SYNC_ENDED__")),
-        .sync-ended-anchor + div button {
-            position: fixed !important;
-            left: -9999px !important;
-            opacity: 0 !important;
-            pointer-events: none !important;
         }
 
         .btn-flotante-arriba {
@@ -852,17 +772,16 @@ def _render_botones_flotantes(mostrar_salir: bool) -> None:
     )
 
 
-def _render_video_vimeo(url: str, clave_leccion: str) -> None:
+def _render_video_vimeo(url: str) -> None:
     vimeo_id = _extraer_vimeo_id(url)
     if not vimeo_id:
         st.info("Este vídeo aún no tiene enlace configurado.")
         return
 
-    embed_url = f"https://player.vimeo.com/video/{vimeo_id}?api=1&playsinline=1"
+    embed_url = f"https://player.vimeo.com/video/{vimeo_id}?playsinline=1"
     html = f"""
-    <div id="vimeo-wrap-{vimeo_id}" style="position:relative;border-radius:12px;overflow:hidden;">
+    <div style="position:relative;border-radius:12px;overflow:hidden;">
         <iframe
-            id="vimeo-frame-{vimeo_id}"
             src="{embed_url}"
             width="100%"
             height="315"
@@ -872,49 +791,6 @@ def _render_video_vimeo(url: str, clave_leccion: str) -> None:
             style="border-radius:12px;"
         ></iframe>
     </div>
-    <script src="https://player.vimeo.com/api/player.js"></script>
-    <script>
-        (function() {{
-            const iframe = document.getElementById("vimeo-frame-{vimeo_id}");
-            const clave = "{clave_leccion}";
-            let notified = false;
-
-            function dispararFin() {{
-                if (notified) return;
-                notified = true;
-                try {{
-                    window.parent.postMessage({{ type: "AZENTIS_VIMEO_ENDED", clave: clave }}, "*");
-                }} catch (e) {{}}
-            }}
-
-            window.addEventListener("message", function(ev) {{
-                let data = ev.data;
-                if (typeof data === "string") {{
-                    try {{ data = JSON.parse(data); }} catch (e) {{ return; }}
-                }}
-                if (!data) return;
-                const evName = data.event || (data.data && data.data.event);
-                const pct = data.data && typeof data.data.percent === "number" ? data.data.percent : 0;
-                if (evName === "finish" || evName === "ended" || pct >= 0.99) {{
-                    dispararFin();
-                }}
-            }});
-
-            if (iframe && typeof Vimeo !== "undefined") {{
-                try {{
-                    const player = new Vimeo.Player(iframe);
-                    player.ready().then(function() {{
-                        player.on("ended", dispararFin);
-                        player.on("timeupdate", function(info) {{
-                            if (info && typeof info.percent === "number" && info.percent >= 0.99) {{
-                                dispararFin();
-                            }}
-                        }});
-                    }}).catch(function() {{}});
-                }} catch (e) {{}}
-            }}
-        }})();
-    </script>
     """
     st.markdown('<div class="player-shell">', unsafe_allow_html=True)
     components.html(html, height=330)
@@ -985,26 +861,6 @@ def _consumir_navegacion_y_eventos() -> None:
             st.session_state.vista = "modulo" if vista_actual == "leccion" else "inicio"
             st.session_state.modulo_idx = modulo_actual
         st.query_params.pop("nav", None)
-        st.rerun()
-
-    ended_key = st.query_params.get("ended_lesson")
-    if ended_key:
-        usuario_act = st.session_state.get("usuario", "") or u_param
-        if usuario_act:
-            _sincronizar_usuario_y_progreso(usuario_act)
-        if ":" in ended_key:
-            mod_id_ended, lec_id_ended = ended_key.split(":", 1)
-            for m_i, mod_item in enumerate(MODULOS):
-                if mod_item["id"] == mod_id_ended:
-                    st.session_state.modulo_idx = m_i
-                    for l_i, lec_item in enumerate(mod_item["lecciones"]):
-                        if str(lec_item["id"]) == str(lec_id_ended):
-                            st.session_state.leccion_idx = l_i
-                            st.session_state.vista = "leccion"
-                            break
-                    break
-        _marcar_leccion_completada(usuario_act, ended_key)
-        st.query_params.pop("ended_lesson", None)
         st.rerun()
 
 
@@ -1091,13 +947,6 @@ _instalar_tracker_navegador(
     _lec_tracker,
     st.session_state.completadas,
 )
-
-# Botón puente oculto para sincronizar cuando el JS detecta fin de vídeo
-st.markdown('<span class="sync-ended-anchor"></span>', unsafe_allow_html=True)
-if st.button("__SYNC_ENDED__", key="btn_sync_ended"):
-    clave_activa = f"{modulo['id']}:{lecciones[leccion_idx]['id']}"
-    _marcar_leccion_completada(st.session_state.usuario, clave_activa)
-    st.rerun()
 
 total_lecciones = sum(len(m["lecciones"]) for m in MODULOS)
 hechas_total = len(st.session_state.completadas)
@@ -1215,7 +1064,7 @@ elif vista == "leccion":
         unsafe_allow_html=True,
     )
 
-    _render_video_vimeo(leccion["url"], clave)
+    _render_video_vimeo(leccion["url"])
 
     if esta_revisado:
         detalle = "Guardado en Google Sheets" if st.session_state.aviso_completada == clave else "Completado"
@@ -1224,10 +1073,6 @@ elif vista == "leccion":
             unsafe_allow_html=True,
         )
     else:
-        st.markdown(
-            '<div class="status-pending-banner"><span>Pendiente de completar</span><span>Se marcará automáticamente al terminar el vídeo</span></div>',
-            unsafe_allow_html=True,
-        )
         if st.button("Confirmar que he terminado el vídeo", key=f"btn_confirm_{clave}", use_container_width=True):
             _marcar_leccion_completada(st.session_state.usuario, clave)
             st.rerun()
