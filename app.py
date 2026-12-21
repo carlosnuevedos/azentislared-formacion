@@ -447,12 +447,12 @@ st.markdown(
         }
         .login-card {
             max-width: 460px;
-            margin: 1.25rem auto 0 auto;
+            margin: 1.25rem auto 1.15rem auto;
             background: rgba(255, 255, 255, 0.94);
             backdrop-filter: blur(12px);
             border: 1px solid rgba(15, 23, 42, 0.10);
             border-radius: 24px;
-            padding: 28px 26px 26px 26px;
+            padding: 26px 26px 24px 26px;
             box-shadow: 0 18px 42px rgba(15, 23, 42, 0.08);
         }
         .access-top {
@@ -776,7 +776,7 @@ def _render_video_vimeo(url: str, clave_leccion: str) -> None:
         st.info("Este vídeo aún no tiene enlace configurado.")
         return
 
-    embed_url = f"https://player.vimeo.com/video/{vimeo_id}"
+    embed_url = f"https://player.vimeo.com/video/{vimeo_id}?api=1"
     html = f"""
     <div id="vimeo-wrap-{vimeo_id}" style="position:relative;border-radius:12px;overflow:hidden;">
         <iframe
@@ -794,16 +794,42 @@ def _render_video_vimeo(url: str, clave_leccion: str) -> None:
     <script>
         (function() {{
             const iframe = document.getElementById("vimeo-frame-{vimeo_id}");
-            if (!iframe || typeof Vimeo === "undefined") return;
-            const player = new Vimeo.Player(iframe);
+            const clave = "{clave_leccion}";
             let notified = false;
-            player.on("ended", function() {{
+
+            function dispararFin() {{
                 if (notified) return;
                 notified = true;
                 try {{
-                    window.parent.postMessage({{ type: "AZENTIS_VIMEO_ENDED", clave: "{clave_leccion}" }}, "*");
+                    window.parent.postMessage({{ type: "AZENTIS_VIMEO_ENDED", clave: clave }}, "*");
                 }} catch (e) {{}}
+                try {{
+                    const parentUrl = new URL(window.parent.location.href);
+                    const u = parentUrl.searchParams.get("u") || "";
+                    if (u) parentUrl.searchParams.set("u", u);
+                    parentUrl.searchParams.set("ended_lesson", clave);
+                    window.parent.location.replace(parentUrl.toString());
+                }} catch (e) {{}}
+            }}
+
+            window.addEventListener("message", function(ev) {{
+                let data = ev.data;
+                if (typeof data === "string") {{
+                    try {{ data = JSON.parse(data); }} catch (e) {{ return; }}
+                }}
+                if (data && (data.event === "finish" || (data.data && data.data.event === "finish"))) {{
+                    dispararFin();
+                }}
             }});
+
+            if (iframe && typeof Vimeo !== "undefined") {{
+                try {{
+                    const player = new Vimeo.Player(iframe);
+                    player.ready().then(function() {{
+                        player.on("ended", dispararFin);
+                    }}).catch(function() {{}});
+                }} catch (e) {{}}
+            }}
         }})();
     </script>
     """
@@ -892,6 +918,9 @@ def _consumir_navegacion_y_eventos() -> None:
         if ended_key not in st.session_state.completadas:
             st.session_state.completadas.add(ended_key)
             _guardar_progreso_sheets(st.session_state.get("usuario", ""), st.session_state.completadas)
+        usuario_act = st.session_state.get("usuario", "")
+        if usuario_act:
+            st.session_state[f"chk_{usuario_act}_{ended_key}"] = True
         st.query_params.pop("ended_lesson", None)
 
 
@@ -936,12 +965,14 @@ if not st.session_state.usuario:
             <div class="login-card">
                 <div class="portal-eyebrow">Registro de asistencia</div>
                 <h2 class="access-heading" style="margin-bottom:6px;">Identifícate para acceder</h2>
-                <p class="access-desc" style="margin-bottom:20px;">
+                <p class="access-desc" style="margin-bottom:0;">
                     Selecciona tu nombre en la lista o escribe el tuyo para registrar tu tiempo y progreso.
                 </p>
+            </div>
             """,
             unsafe_allow_html=True,
         )
+        st.markdown('<div style="height:10px;"></div>', unsafe_allow_html=True)
 
         opciones = ["-- Selecciona tu nombre --"] + COMPANEROS + [OPCION_OTRO]
         seleccion = st.selectbox("Nombre", opciones, label_visibility="collapsed")
@@ -960,7 +991,6 @@ if not st.session_state.usuario:
             else:
                 st.warning("Por favor, selecciona o escribe tu nombre antes de entrar.")
 
-        st.markdown("</div>", unsafe_allow_html=True)
     _render_botones_flotantes(mostrar_salir=False)
     st.stop()
 
