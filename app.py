@@ -75,13 +75,34 @@ st.markdown(
 
         .block-container {
             max-width: 1180px;
-            padding-top: 1.35rem;
-            padding-bottom: 4rem;
+            padding-top: 1.1rem;
+            padding-bottom: 5.5rem;
         }
 
         [data-testid="stHorizontalBlock"] {
-            gap: 1.35rem;
-            margin-bottom: 1.05rem;
+            gap: 1.15rem;
+            margin-bottom: 0.9rem;
+        }
+
+        /* Barra de navegación pegajosa (sticky) visible al hacer scroll */
+        .sticky-nav-anchor {
+            position: sticky;
+            top: 0.55rem;
+            z-index: 9990;
+            margin-bottom: 0.85rem;
+        }
+        div[data-testid="stVerticalBlock"]:has(> div.sticky-nav-anchor) + div[data-testid="stHorizontalBlock"],
+        .sticky-nav-bar {
+            position: sticky;
+            top: 3.35rem;
+            z-index: 9990;
+            background: rgba(255, 255, 255, 0.96);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(15, 23, 42, 0.14);
+            border-radius: 16px;
+            padding: 8px 12px;
+            box-shadow: 0 10px 26px rgba(15, 23, 42, 0.12);
+            margin-bottom: 1rem !important;
         }
 
         .portal-banner {
@@ -244,12 +265,13 @@ st.markdown(
         .stButton > button:focus-visible,
         .stButton > button:active {
             border-radius: 12px !important;
-            font-weight: 600 !important;
-            border: 1px solid #cbd5e1 !important;
+            font-weight: 700 !important;
+            border: 1.5px solid #0284c7 !important;
             background: #ffffff !important;
             color: #0f172a !important;
             outline: none !important;
-            box-shadow: none !important;
+            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06) !important;
+            min-height: 42px !important;
         }
         .stButton > button[kind="primary"],
         .stButton > button[kind="primary"]:focus,
@@ -262,8 +284,8 @@ st.markdown(
         }
         @media (hover: hover) {
             .stButton > button:hover:not(:disabled) {
-                border-color: #0284c7 !important;
-                background: #f0f9ff !important;
+                border-color: #0369a1 !important;
+                background: #e0f2fe !important;
             }
             .stButton > button[kind="primary"]:hover:not(:disabled) {
                 background: linear-gradient(135deg, #0369a1 0%, #075985 100%) !important;
@@ -271,16 +293,49 @@ st.markdown(
             }
         }
 
+        /* Botón flotante para volver arriba (optimizado para móvil) */
+        .btn-flotante-arriba {
+            position: fixed;
+            bottom: 24px;
+            right: 20px;
+            width: 52px;
+            height: 52px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
+            color: #ffffff !important;
+            text-decoration: none;
+            font-size: 22px;
+            font-weight: 800;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 10px 24px rgba(2, 132, 199, 0.38);
+            border: 2px solid #ffffff;
+            z-index: 99999;
+            cursor: pointer;
+            transition: transform 0.18s ease, box-shadow 0.18s ease;
+        }
+        .btn-flotante-arriba:hover {
+            transform: translateY(-2px) scale(1.05);
+            box-shadow: 0 14px 28px rgba(2, 132, 199, 0.48);
+        }
+
         @media (max-width: 680px) {
             .portal-banner {
                 flex-direction: column;
                 align-items: flex-start;
                 padding: 18px;
-                margin-bottom: 1.4rem;
+                margin-bottom: 1.2rem;
             }
             .access-shell {
                 padding: 18px 16px;
                 border-radius: 18px;
+            }
+            .btn-flotante-arriba {
+                bottom: 20px;
+                right: 16px;
+                width: 50px;
+                height: 50px;
             }
         }
     </style>
@@ -315,7 +370,7 @@ def _render_logo() -> None:
 
 
 def _render_header() -> None:
-    st.markdown('<div class="portal-banner">', unsafe_allow_html=True)
+    st.markdown('<div id="top-portal"></div><div class="portal-banner">', unsafe_allow_html=True)
     col_logo, col_title, col_chip = st.columns([1.3, 5.5, 2], gap="large", vertical_alignment="center")
     with col_logo:
         _render_logo()
@@ -334,6 +389,39 @@ def _render_header() -> None:
             unsafe_allow_html=True,
         )
     st.markdown("</div>", unsafe_allow_html=True)
+
+
+def _render_boton_flotante_arriba() -> None:
+    st.markdown(
+        """
+        <a href="#top-portal" id="btn-ir-arriba" class="btn-flotante-arriba" title="Volver arriba" aria-label="Volver arriba">↑</a>
+        <script>
+            (function() {
+                const btn = document.getElementById("btn-ir-arriba");
+                if (!btn) return;
+                btn.addEventListener("click", function(e) {
+                    e.preventDefault();
+                    const targets = [
+                        window.parent.document.querySelector('[data-testid="stAppViewContainer"]'),
+                        window.parent.document.querySelector('section.main'),
+                        window.parent.document.scrollingElement,
+                        window.parent.document.documentElement,
+                        window.parent.document.body
+                    ];
+                    targets.forEach(function(el) {
+                        if (el && typeof el.scrollTo === "function") {
+                            el.scrollTo({ top: 0, behavior: "smooth" });
+                        }
+                    });
+                    if (window.parent && typeof window.parent.scrollTo === "function") {
+                        window.parent.scrollTo({ top: 0, behavior: "smooth" });
+                    }
+                });
+            })();
+        </script>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 def _render_video_vimeo(url: str, clave_leccion: str) -> None:
@@ -406,7 +494,8 @@ def _render_barra_superior_nav(vista_actual: str, modulo_idx_actual: int) -> Non
     if vista_actual == "inicio":
         return
 
-    col_back, col_home, col_spacer = st.columns([0.9, 1.5, 9.6], gap="small", vertical_alignment="center")
+    st.markdown('<div class="sticky-nav-anchor"></div>', unsafe_allow_html=True)
+    col_back, col_home, col_spacer = st.columns([1.1, 2.0, 8.9], gap="small", vertical_alignment="center")
     with col_back:
         if st.button("←", key="top_arrow_back", help="Volver atrás", use_container_width=True):
             if vista_actual == "leccion":
@@ -566,3 +655,5 @@ elif vista == "leccion":
             _ir_a_vista("leccion", modulo_idx=modulo_idx, leccion_idx=leccion_idx + 1)
 
     st.markdown("</div>", unsafe_allow_html=True)
+
+_render_boton_flotante_arriba()
