@@ -275,7 +275,7 @@ def _instalar_tracker_navegador(
                             const u = new URL(parentWin.location.href);
                             u.searchParams.set("u", cfg.usuario);
                             u.searchParams.set("ended_lesson", d.clave);
-                            parentWin.location.replace(u.toString());
+                            parentWin.location.href = u.toString();
                         }} catch (e) {{}}
                     }});
 
@@ -808,7 +808,7 @@ def _render_video_vimeo(url: str, clave_leccion: str) -> None:
                     const u = parentUrl.searchParams.get("u") || "";
                     if (u) parentUrl.searchParams.set("u", u);
                     parentUrl.searchParams.set("ended_lesson", clave);
-                    window.parent.location.replace(parentUrl.toString());
+                    window.parent.location.href = parentUrl.toString();
                 }} catch (e) {{}}
             }}
 
@@ -817,7 +817,8 @@ def _render_video_vimeo(url: str, clave_leccion: str) -> None:
                 if (typeof data === "string") {{
                     try {{ data = JSON.parse(data); }} catch (e) {{ return; }}
                 }}
-                if (data && (data.event === "finish" || (data.data && data.data.event === "finish"))) {{
+                if (!data) return;
+                if (data.event === "finish" || (data.data && data.data.event === "finish")) {{
                     dispararFin();
                 }}
             }});
@@ -827,6 +828,11 @@ def _render_video_vimeo(url: str, clave_leccion: str) -> None:
                     const player = new Vimeo.Player(iframe);
                     player.ready().then(function() {{
                         player.on("ended", dispararFin);
+                        player.on("timeupdate", function(info) {{
+                            if (info && typeof info.percent === "number" && info.percent >= 0.98) {{
+                                dispararFin();
+                            }}
+                        }});
                     }}).catch(function() {{}});
                 }} catch (e) {{}}
             }}
@@ -910,10 +916,15 @@ def _consumir_navegacion_y_eventos() -> None:
     ended_key = st.query_params.get("ended_lesson")
     if ended_key:
         if ":" in ended_key:
-            mod_id_ended = ended_key.split(":", 1)[0]
+            mod_id_ended, lec_id_ended = ended_key.split(":", 1)
             for m_i, mod_item in enumerate(MODULOS):
                 if mod_item["id"] == mod_id_ended:
                     st.session_state.modulo_idx = m_i
+                    for l_i, lec_item in enumerate(mod_item["lecciones"]):
+                        if str(lec_item["id"]) == str(lec_id_ended):
+                            st.session_state.leccion_idx = l_i
+                            st.session_state.vista = "leccion"
+                            break
                     break
         if ended_key not in st.session_state.completadas:
             st.session_state.completadas.add(ended_key)
