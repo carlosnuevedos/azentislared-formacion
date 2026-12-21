@@ -266,7 +266,7 @@ def _instalar_tracker_navegador(
                         flush("CIERRE_O_SALIDA_NAVEGADOR");
                     }});
 
-                    // Heartbeat cada 5 minutos (300 s)
+                    // Heartbeat cada 30 segundos para captar vídeos cortos con precisión
                     setInterval(function() {{
                         if (doc.hidden) return;
                         const cur = loadState();
@@ -275,15 +275,15 @@ def _instalar_tracker_navegador(
                         const delta = Math.max(0, (t - cur.lastTick) / 1000);
                         cur.accumSec += delta;
                         cur.lastTick = t;
-                        if (cur.accumSec >= 300) {{
+                        if (cur.accumSec >= 30) {{
                             const seg = cur.accumSec;
                             cur.accumSec = 0;
                             saveState(cur);
-                            enviar(cur.usuario, "HEARTBEAT_5M", cur.modulo, cur.leccion, seg);
+                            enviar(cur.usuario, "HEARTBEAT_30S", cur.modulo, cur.leccion, seg);
                         }} else {{
                             saveState(cur);
                         }}
-                    }}, 300000);
+                    }}, 30000);
                 }}
             }})();
         </script>
@@ -810,11 +810,6 @@ def _consumir_navegacion_y_eventos() -> None:
         if nav == "logout":
             usuario_saliente = st.session_state.get("usuario", "") or u_param
             _cerrar_tiempo_leccion_actual("SALIDA_SESION")
-            if st.session_state.get("inicio_sesion_ts"):
-                total_sesion = time.time() - st.session_state.inicio_sesion_ts
-                if total_sesion >= 2:
-                    st.session_state.usuario = usuario_saliente
-                    _registrar_en_sheets("FIN_SESION", segundos=total_sesion)
             _guardar_progreso_sheets(usuario_saliente, st.session_state.completadas)
             st.session_state.usuario = ""
             st.session_state.progreso_cargado_para = ""
