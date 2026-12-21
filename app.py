@@ -78,24 +78,26 @@ MODULOS = [
 ]
 
 
-def _post_sheets(payload: dict) -> None:
+def _post_sheets(payload: dict) -> bool:
     if not GOOGLE_SCRIPT_URL:
-        return
+        return False
+    data_bytes = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         GOOGLE_SCRIPT_URL,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
+        data=data_bytes,
+        headers={"Content-Type": "text/plain;charset=utf-8"},
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=5):
-            pass
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            body = resp.read().decode("utf-8", errors="ignore")
+            return resp.status in (200, 201, 204) and ("false" not in body.lower() or "ok" in body.lower())
     except Exception:
-        pass
+        return False
 
 
 def _registrar_en_sheets(evento: str, modulo: str = "", leccion: str = "", segundos: float = 0) -> None:
-    usuario = st.session_state.get("usuario", "")
+    usuario = st.session_state.get("usuario", "").strip()
     seg = round(max(segundos, 0), 1)
     if not usuario or seg < 2:
         return
@@ -113,7 +115,7 @@ def _cargar_progreso_sheets(usuario: str) -> set[str]:
         return set()
     url = f"{GOOGLE_SCRIPT_URL}?nombre={urllib.parse.quote(usuario)}"
     try:
-        with urllib.request.urlopen(url, timeout=5) as resp:
+        with urllib.request.urlopen(url, timeout=8) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             if data.get("ok"):
                 return {str(x).strip() for x in data.get("completadas", []) if str(x).strip()}
@@ -123,6 +125,7 @@ def _cargar_progreso_sheets(usuario: str) -> set[str]:
 
 
 def _guardar_progreso_sheets(usuario: str, completadas: set[str]) -> None:
+    usuario = (usuario or "").strip()
     if not usuario:
         return
     _post_sheets({
@@ -132,7 +135,7 @@ def _guardar_progreso_sheets(usuario: str, completadas: set[str]) -> None:
     })
 
 
-def _cerrar_tiempo_leccion_actual(evento: str = "SALIDA_SESION") -> None:
+def _cerrar_tiempo_leccion_actual(evento: str = "TIEMPO_LECCION") -> None:
     inicio_lec = st.session_state.get("inicio_leccion_ts")
     info_lec = st.session_state.get("leccion_activa_info")
     if inicio_lec and info_lec:
@@ -143,7 +146,13 @@ def _cerrar_tiempo_leccion_actual(evento: str = "SALIDA_SESION") -> None:
     st.session_state.leccion_activa_info = None
 
 
-def _instalar_tracker_navegador(usuario: str, vista: str, modulo_titulo: str, leccion_titulo: str, completadas: set[str]) -> None:
+def _instalar_tracker_navegador(
+    usuario: str,
+    vista: str,
+    modulo_titulo: str,
+    leccion_titulo: str,
+    completadas: set[str],
+) -> None:
     if not usuario or not GOOGLE_SCRIPT_URL:
         return
     payload_base = json.dumps({
@@ -191,13 +200,11 @@ def _instalar_tracker_navegador(usuario: str, vista: str, modulo_titulo: str, le
                         leccion: cfg.leccion
                     }};
                 }} else {{
-                    if (state.vista !== cfg.vista || state.modulo !== cfg.modulo || state.leccion !== cfg.leccion) {{
-                        const delta = Math.max(0, (now - state.lastTick) / 1000);
-                        state.accumSec += delta;
-                        state.vista = cfg.vista;
-                        state.modulo = cfg.modulo;
-                        state.leccion = cfg.leccion;
-                    }}
+                    const delta = doc.hidden ? 0 : Math.max(0, (now - state.lastTick) / 1000);
+                    state.accumSec += delta;
+                    state.vista = cfg.vista;
+                    state.modulo = cfg.modulo;
+                    state.leccion = cfg.leccion;
                     state.lastTick = now;
                 }}
                 saveState(state);
@@ -211,12 +218,6 @@ def _instalar_tracker_navegador(usuario: str, vista: str, modulo_titulo: str, le
                         leccion: leccion || "",
                         segundos: Math.round(segundos * 10) / 10
                     }});
-                    try {{
-                        if (navigator.sendBeacon) {{
-                            const blob = new Blob([body], {{ type: "text/plain;charset=UTF-8" }});
-                            if (navigator.sendBeacon(cfg.url, blob)) return;
-                        }}
-                    }} catch (e) {{}}
                     try {{
                         fetch(cfg.url, {{
                             method: "POST",
@@ -265,7 +266,7 @@ def _instalar_tracker_navegador(usuario: str, vista: str, modulo_titulo: str, le
                         flush("CIERRE_O_SALIDA_NAVEGADOR");
                     }});
 
-                    // Heartbeat cada 5 minutos (300 s) para reducir filas
+                    // Heartbeat cada 5 minutos (300 s)
                     setInterval(function() {{
                         if (doc.hidden) return;
                         const cur = loadState();
@@ -791,13 +792,12 @@ def _init_state() -> None:
 
 
 def _sincronizar_usuario_y_progreso(usuario: str) -> None:
+    usuario = usuario.strip()
     st.session_state.usuario = usuario
     st.query_params["u"] = usuario
     if st.session_state.progreso_cargado_para != usuario:
         st.session_state.completadas = _cargar_progreso_sheets(usuario)
         st.session_state.progreso_cargado_para = usuario
-        for clave in st.session_state.completadas:
-            st.session_state[f"chk_{clave}"] = True
 
 
 def _consumir_navegacion_y_eventos() -> None:
@@ -808,10 +808,17 @@ def _consumir_navegacion_y_eventos() -> None:
     nav = st.query_params.get("nav")
     if nav in ("back", "home", "logout"):
         if nav == "logout":
+            usuario_saliente = st.session_state.get("usuario", "") or u_param
             _cerrar_tiempo_leccion_actual("SALIDA_SESION")
-            _guardar_progreso_sheets(st.session_state.get("usuario", ""), st.session_state.completadas)
+            if st.session_state.get("inicio_sesion_ts"):
+                total_sesion = time.time() - st.session_state.inicio_sesion_ts
+                if total_sesion >= 2:
+                    st.session_state.usuario = usuario_saliente
+                    _registrar_en_sheets("FIN_SESION", segundos=total_sesion)
+            _guardar_progreso_sheets(usuario_saliente, st.session_state.completadas)
             st.session_state.usuario = ""
             st.session_state.progreso_cargado_para = ""
+            st.session_state.inicio_sesion_ts = None
             st.session_state.vista = "inicio"
             st.session_state.completadas = set()
             st.query_params.clear()
@@ -821,6 +828,9 @@ def _consumir_navegacion_y_eventos() -> None:
             _sincronizar_usuario_y_progreso(u_param)
 
         vista_actual = st.session_state.get("vista", "inicio")
+        if vista_actual == "leccion":
+            _cerrar_tiempo_leccion_actual("CAMBIO_VISTA")
+
         modulo_actual = st.session_state.get("modulo_idx", 0)
         if nav == "home":
             st.session_state.vista = "inicio"
@@ -830,6 +840,7 @@ def _consumir_navegacion_y_eventos() -> None:
                 st.session_state.modulo_idx = modulo_actual
             else:
                 st.session_state.vista = "inicio"
+        st.query_params["nav"] = ""
         st.query_params.pop("nav", None)
         st.rerun()
 
@@ -838,11 +849,12 @@ def _consumir_navegacion_y_eventos() -> None:
         if ended_key not in st.session_state.completadas:
             st.session_state.completadas.add(ended_key)
             _guardar_progreso_sheets(st.session_state.get("usuario", ""), st.session_state.completadas)
-        st.session_state[f"chk_{ended_key}"] = True
         st.query_params.pop("ended_lesson", None)
 
 
 def _ir_a_vista(vista: str, modulo_idx: int | None = None, leccion_idx: int | None = None) -> None:
+    if st.session_state.get("vista") == "leccion":
+        _cerrar_tiempo_leccion_actual("CAMBIO_LECCION")
     st.session_state.vista = vista
     if modulo_idx is not None:
         st.session_state.modulo_idx = modulo_idx
@@ -1039,19 +1051,19 @@ elif vista == "leccion":
 
     _render_video_vimeo(leccion["url"], clave)
 
-    def _on_toggle_revisado(clave_lec: str = clave) -> None:
-        if st.session_state.get(f"chk_{clave_lec}"):
-            st.session_state.completadas.add(clave_lec)
-        else:
-            st.session_state.completadas.discard(clave_lec)
-        _guardar_progreso_sheets(st.session_state.usuario, st.session_state.completadas)
-
-    st.checkbox(
+    chk_key = f"chk_{st.session_state.usuario}_{clave}"
+    marcado_actual = st.checkbox(
         "Marcar este vídeo como revisado",
         value=(clave in st.session_state.completadas),
-        key=f"chk_{clave}",
-        on_change=_on_toggle_revisado,
+        key=chk_key,
     )
+    estaba_marcado = clave in st.session_state.completadas
+    if marcado_actual != estaba_marcado:
+        if marcado_actual:
+            st.session_state.completadas.add(clave)
+        else:
+            st.session_state.completadas.discard(clave)
+        _guardar_progreso_sheets(st.session_state.usuario, st.session_state.completadas)
 
     st.write("")
     p_col, n_col = st.columns(2, gap="large")
