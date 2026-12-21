@@ -58,6 +58,13 @@ st.markdown(
             -webkit-tap-highlight-color: transparent;
         }
 
+        /* Ocultar barra lateral y su botón de despliegue */
+        [data-testid="stSidebar"],
+        [data-testid="collapsedControl"],
+        [data-testid="stSidebarCollapseButton"] {
+            display: none !important;
+        }
+
         .stApp {
             background:
                 radial-gradient(circle at 10% 6%, rgba(14, 165, 233, 0.14), transparent 36%),
@@ -68,7 +75,7 @@ st.markdown(
 
         .block-container {
             max-width: 1180px;
-            padding-top: 1.5rem;
+            padding-top: 1.35rem;
             padding-bottom: 4rem;
         }
 
@@ -88,7 +95,7 @@ st.markdown(
             backdrop-filter: blur(12px);
             border: 1px solid rgba(15, 23, 42, 0.10);
             box-shadow: 0 16px 36px rgba(15, 23, 42, 0.08);
-            margin-bottom: 1.8rem;
+            margin-bottom: 1.5rem;
         }
         .portal-eyebrow {
             font-size: 0.75rem;
@@ -395,9 +402,24 @@ def _ir_a_vista(vista: str, modulo_idx: int | None = None, leccion_idx: int | No
     st.rerun()
 
 
+def _render_barra_superior_nav(vista_actual: str, modulo_idx_actual: int) -> None:
+    if vista_actual == "inicio":
+        return
+
+    col_back, col_home, col_spacer = st.columns([0.9, 1.5, 9.6], gap="small", vertical_alignment="center")
+    with col_back:
+        if st.button("←", key="top_arrow_back", help="Volver atrás", use_container_width=True):
+            if vista_actual == "leccion":
+                _ir_a_vista("modulo", modulo_idx=modulo_idx_actual)
+            else:
+                _ir_a_vista("inicio")
+    with col_home:
+        if st.button("🏠 Inicio", key="top_btn_home", use_container_width=True):
+            _ir_a_vista("inicio")
+
+
 _init_state()
 _consumir_evento_fin_video()
-_render_header()
 
 vista = st.session_state.vista
 modulo_idx = min(max(st.session_state.modulo_idx, 0), len(MODULOS) - 1)
@@ -408,19 +430,8 @@ leccion_idx = min(max(st.session_state.leccion_idx, 0), len(lecciones) - 1)
 total_lecciones = sum(len(m["lecciones"]) for m in MODULOS)
 hechas_total = len(st.session_state.completadas)
 
-with st.sidebar:
-    st.markdown(f"### {TITULO_PORTAL}")
-    if st.button("Acceder a la formación", key="sb_inicio", use_container_width=True):
-        _ir_a_vista("inicio")
-    st.divider()
-    for m_i, mod in enumerate(MODULOS):
-        if st.button(mod["titulo"], key=f"sb_mod_{m_i}", use_container_width=True):
-            _ir_a_vista("modulo", modulo_idx=m_i)
-    st.divider()
-    for l_i, lec in enumerate(lecciones):
-        mark = "✓ " if f"{modulo['id']}:{lec['id']}" in st.session_state.completadas else ""
-        if st.button(f"{mark}{lec['titulo']}", key=f"sb_lec_{modulo_idx}_{l_i}", use_container_width=True):
-            _ir_a_vista("leccion", modulo_idx=modulo_idx, leccion_idx=l_i)
+_render_barra_superior_nav(vista, modulo_idx)
+_render_header()
 
 if vista == "inicio":
     st.markdown(
@@ -475,12 +486,7 @@ elif vista == "modulo":
         1 for lec in lecciones if f"{modulo['id']}:{lec['id']}" in st.session_state.completadas
     )
 
-    c_back, c_prog = st.columns([1.5, 4.2], gap="medium", vertical_alignment="center")
-    with c_back:
-        if st.button("← Formación", key="btn_back_inicio", use_container_width=True):
-            _ir_a_vista("inicio")
-    with c_prog:
-        st.progress(hechas_mod / max(len(lecciones), 1), text=f"{modulo['titulo']} · {hechas_mod}/{len(lecciones)} vídeos revisados")
+    st.progress(hechas_mod / max(len(lecciones), 1), text=f"{modulo['titulo']} · {hechas_mod}/{len(lecciones)} vídeos revisados")
 
     st.markdown(
         f"""
@@ -523,17 +529,9 @@ elif vista == "leccion":
     leccion = lecciones[leccion_idx]
     clave = f"{modulo['id']}:{leccion['id']}"
 
-    nav1, nav2 = st.columns(2, gap="medium")
-    with nav1:
-        if st.button(f"← Temario {modulo['titulo']}", key="btn_to_mod", use_container_width=True):
-            _ir_a_vista("modulo", modulo_idx=modulo_idx)
-    with nav2:
-        if st.button("Formación", key="btn_to_inicio", use_container_width=True):
-            _ir_a_vista("inicio")
-
     st.markdown(
         f"""
-        <div class="access-shell" style="margin-top:1.1rem;">
+        <div class="access-shell">
             <div class="portal-eyebrow">{modulo['titulo']} · Vídeo {leccion_idx + 1} de {len(lecciones)}</div>
             <h2 class="access-heading" style="margin-bottom:16px;">{leccion['titulo']}</h2>
         """,
