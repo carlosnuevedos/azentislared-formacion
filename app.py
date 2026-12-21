@@ -19,7 +19,7 @@ try:
 except Exception:
     GOOGLE_SCRIPT_URL = DEFAULT_GOOGLE_SCRIPT_URL
 
-# Edita aquí la lista de compañeros
+# Lista de compañeros
 COMPANEROS = [
     "Carlos Alías",
     "Raúl",
@@ -115,6 +115,150 @@ def _cerrar_tiempo_leccion_actual(evento: str = "TIEMPO_LECCION") -> None:
             _registrar_en_sheets(evento, info_lec[0], info_lec[1], elapsed)
     st.session_state.inicio_leccion_ts = None
     st.session_state.leccion_activa_info = None
+
+
+def _instalar_tracker_navegador(usuario: str, vista: str, modulo_titulo: str, leccion_titulo: str) -> None:
+    if not usuario or not GOOGLE_SCRIPT_URL:
+        return
+    payload_base = json.dumps({
+        "usuario": usuario,
+        "url": GOOGLE_SCRIPT_URL,
+        "vista": vista,
+        "modulo": modulo_titulo,
+        "leccion": leccion_titulo,
+    })
+    components.html(
+        f"""
+        <script>
+            (function() {{
+                const cfg = {payload_base};
+                const parentWin = window.parent;
+                const doc = parentWin.document;
+                const STORAGE_KEY = "azentis_tracker_state";
+
+                function loadState() {{
+                    try {{
+                        return JSON.parse(parentWin.sessionStorage.getItem(STORAGE_KEY) || "null");
+                    }} catch (e) {{ return null; }}
+                }}
+                function saveState(st) {{
+                    try {{
+                        parentWin.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(st));
+                    }} catch (e) {{}}
+                }}
+
+                const now = Date.now();
+                let state = loadState();
+                if (!state || state.usuario !== cfg.usuario) {{
+                    state = {{
+                        usuario: cfg.usuario,
+                        lastTick: now,
+                        accumSec: 0,
+                        vista: cfg.vista,
+                        modulo: cfg.modulo,
+                        leccion: cfg.leccion
+                    }};
+                }} else {{
+                    if (state.vista !== cfg.vista || state.modulo !== cfg.modulo || state.leccion !== cfg.leccion) {{
+                        const delta = Math.max(0, (now - state.lastTick) / 1000);
+                        const totalPrev = state.accumSec + delta;
+                        if (totalPrev >= 2) {{
+                            enviar(state.usuario, "CAMBIO_VISTA", state.modulo, state.leccion, totalPrev);
+                        }}
+                        state.accumSec = 0;
+                        state.vista = cfg.vista;
+                        state.modulo = cfg.modulo;
+                        state.leccion = cfg.leccion;
+                    }}
+                    state.lastTick = now;
+                }}
+                saveState(state);
+
+                function enviar(nombre, evento, modulo, leccion, segundos) {{
+                    const body = JSON.stringify({{
+                        nombre: nombre,
+                        evento: evento,
+                        modulo: modulo || "",
+                        leccion: leccion || "",
+                        segundos: Math.round(Math.max(segundos, 0) * 10) / 10
+                    }});
+                    try {{
+                        if (navigator.sendBeacon) {{
+                            const blob = new Blob([body], {{ type: "text/plain;charset=UTF-8" }});
+                            if (navigator.sendBeacon(cfg.url, blob)) return;
+                        }}
+                    }} catch (e) {{}}
+                    try {{
+                        fetch(cfg.url, {{
+                            method: "POST",
+                            mode: "no-cors",
+                            keepalive: true,
+                            headers: {{ "Content-Type": "text/plain;charset=UTF-8" }},
+                            body: body
+                        }}).catch(function() {{}});
+                    }} catch (e) {{}}
+                }}
+
+                function flush(evento) {{
+                    const cur = loadState();
+                    if (!cur || !cur.usuario) return;
+                    const t = Date.now();
+                    const delta = doc.hidden ? 0 : Math.max(0, (t - cur.lastTick) / 1000);
+                    const total = cur.accumSec + delta;
+                    cur.lastTick = t;
+                    cur.accumSec = 0;
+                    saveState(cur);
+                    if (total >= 2) {{
+                        enviar(cur.usuario, evento, cur.modulo, cur.leccion, total);
+                    }}
+                }}
+
+                if (!parentWin.__azentisTrackerBound) {{
+                    parentWin.__azentisTrackerBound = true;
+
+                    doc.addEventListener("visibilitychange", function() {{
+                        if (doc.hidden) {{
+                            flush("OCULTA_O_SALIO_APP");
+                        }} else {{
+                            const cur = loadState();
+                            if (cur) {{
+                                cur.lastTick = Date.now();
+                                saveState(cur);
+                            }}
+                        }}
+                    }});
+
+                    parentWin.addEventListener("pagehide", function() {{
+                        flush("CIERRE_O_SALIDA_NAVEGADOR");
+                    }});
+
+                    parentWin.addEventListener("beforeunload", function() {{
+                        flush("CIERRE_O_SALIDA_NAVEGADOR");
+                    }});
+
+                    setInterval(function() {{
+                        if (doc.hidden) return;
+                        const cur = loadState();
+                        if (!cur || !cur.usuario) return;
+                        const t = Date.now();
+                        const delta = Math.max(0, (t - cur.lastTick) / 1000);
+                        cur.accumSec += delta;
+                        cur.lastTick = t;
+                        if (cur.accumSec >= 25) {{
+                            const seg = cur.accumSec;
+                            cur.accumSec = 0;
+                            saveState(cur);
+                            enviar(cur.usuario, "HEARTBEAT", cur.modulo, cur.leccion, seg);
+                        }} else {{
+                            saveState(cur);
+                        }}
+                    }}, 10000);
+                }}
+            }})();
+        </script>
+        """,
+        height=0,
+    )
 
 
 st.markdown(
@@ -652,7 +796,6 @@ def _render_barra_fija_nav(vista_actual: str) -> None:
 _init_state()
 _consumir_navegacion_y_eventos()
 
-# Pantalla previa: selección o escritura de nombre
 if not st.session_state.usuario:
     _render_header()
     st.markdown(
@@ -692,6 +835,10 @@ modulo_idx = min(max(st.session_state.modulo_idx, 0), len(MODULOS) - 1)
 modulo = MODULOS[modulo_idx]
 lecciones = modulo["lecciones"]
 leccion_idx = min(max(st.session_state.leccion_idx, 0), len(lecciones) - 1)
+
+_mod_tracker = "" if vista == "inicio" else modulo["titulo"]
+_lec_tracker = lecciones[leccion_idx]["titulo"] if vista == "leccion" else ""
+_instalar_tracker_navegador(st.session_state.usuario, vista, _mod_tracker, _lec_tracker)
 
 total_lecciones = sum(len(m["lecciones"]) for m in MODULOS)
 hechas_total = len(st.session_state.completadas)
@@ -744,15 +891,6 @@ if vista == "inicio":
                 use_container_width=True,
             ):
                 _ir_a_vista("modulo", modulo_idx=idx)
-
-    st.write("")
-    if st.button("🚪 Finalizar sesión y guardar tiempo total", use_container_width=False):
-        total_seg = time.time() - (st.session_state.inicio_sesion_ts or time.time())
-        _registrar_en_sheets("FIN_SESION", segundos=total_seg)
-        st.session_state.usuario = ""
-        st.session_state.inicio_sesion_ts = None
-        st.session_state.completadas = set()
-        st.rerun()
 
     st.markdown("</div>", unsafe_allow_html=True)
 
