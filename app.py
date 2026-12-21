@@ -9,7 +9,6 @@ import streamlit.components.v1 as components
 TITULO_PORTAL = "FORMACIÓN AZENTIS LA RED"
 LOGO_FILENAME = "AZENTIS-SIN-FONDO.png"
 
-# URL de tu Web App de Google Apps Script (con fallback a Secrets si existe)
 DEFAULT_GOOGLE_SCRIPT_URL = (
     "https://script.google.com/macros/s/"
     "AKfycbymSsID4eT_e-1cJRtDOHk6LOYww7HdLkjQU02ie6npsLWh9p7KqPBVuW03kHNJVbwOXA/exec"
@@ -19,7 +18,6 @@ try:
 except Exception:
     GOOGLE_SCRIPT_URL = DEFAULT_GOOGLE_SCRIPT_URL
 
-# Lista de compañeros
 COMPANEROS = [
     "Carlos Alías",
     "Raúl",
@@ -80,22 +78,12 @@ MODULOS = [
 ]
 
 
-def _registrar_en_sheets(evento: str, modulo: str = "", leccion: str = "", segundos: float = 0) -> None:
+def _post_sheets(payload: dict) -> None:
     if not GOOGLE_SCRIPT_URL:
         return
-    usuario = st.session_state.get("usuario", "")
-    if not usuario:
-        return
-    payload = json.dumps({
-        "nombre": usuario,
-        "evento": evento,
-        "modulo": modulo,
-        "leccion": leccion,
-        "segundos": round(max(segundos, 0), 1),
-    }).encode("utf-8")
     req = urllib.request.Request(
         GOOGLE_SCRIPT_URL,
-        data=payload,
+        data=json.dumps(payload).encode("utf-8"),
         headers={"Content-Type": "application/json"},
         method="POST",
     )
@@ -104,6 +92,44 @@ def _registrar_en_sheets(evento: str, modulo: str = "", leccion: str = "", segun
             pass
     except Exception:
         pass
+
+
+def _registrar_en_sheets(evento: str, modulo: str = "", leccion: str = "", segundos: float = 0) -> None:
+    usuario = st.session_state.get("usuario", "")
+    seg = round(max(segundos, 0), 1)
+    if not usuario or seg <= 0:
+        return
+    _post_sheets({
+        "nombre": usuario,
+        "evento": evento,
+        "modulo": modulo,
+        "leccion": leccion,
+        "segundos": seg,
+    })
+
+
+def _cargar_progreso_sheets(usuario: str) -> set[str]:
+    if not GOOGLE_SCRIPT_URL or not usuario:
+        return set()
+    url = f"{GOOGLE_SCRIPT_URL}?nombre={urllib.parse.quote(usuario)}"
+    try:
+        with urllib.request.urlopen(url, timeout=5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            if data.get("ok"):
+                return {str(x).strip() for x in data.get("completadas", []) if str(x).strip()}
+    except Exception:
+        pass
+    return set()
+
+
+def _guardar_progreso_sheets(usuario: str, completadas: set[str]) -> None:
+    if not usuario:
+        return
+    _post_sheets({
+        "tipo": "PROGRESO",
+        "nombre": usuario,
+        "completadas": sorted(completadas),
+    })
 
 
 def _cerrar_tiempo_leccion_actual(evento: str = "TIEMPO_LECCION") -> None:
@@ -117,7 +143,7 @@ def _cerrar_tiempo_leccion_actual(evento: str = "TIEMPO_LECCION") -> None:
     st.session_state.leccion_activa_info = None
 
 
-def _instalar_tracker_navegador(usuario: str, vista: str, modulo_titulo: str, leccion_titulo: str) -> None:
+def _instalar_tracker_navegador(usuario: str, vista: str, modulo_titulo: str, leccion_titulo: str, completadas: set[str]) -> None:
     if not usuario or not GOOGLE_SCRIPT_URL:
         return
     payload_base = json.dumps({
@@ -126,6 +152,7 @@ def _instalar_tracker_navegador(usuario: str, vista: str, modulo_titulo: str, le
         "vista": vista,
         "modulo": modulo_titulo,
         "leccion": leccion_titulo,
+        "completadas": sorted(completadas),
     })
     components.html(
         f"""
@@ -135,6 +162,11 @@ def _instalar_tracker_navegador(usuario: str, vista: str, modulo_titulo: str, le
                 const parentWin = window.parent;
                 const doc = parentWin.document;
                 const STORAGE_KEY = "azentis_tracker_state";
+                const PROG_KEY = "azentis_prog_" + encodeURIComponent(cfg.usuario);
+
+                try {{
+                    parentWin.localStorage.setItem(PROG_KEY, JSON.stringify(cfg.completadas));
+                }} catch (e) {{}}
 
                 function loadState() {{
                     try {{
@@ -161,11 +193,7 @@ def _instalar_tracker_navegador(usuario: str, vista: str, modulo_titulo: str, le
                 }} else {{
                     if (state.vista !== cfg.vista || state.modulo !== cfg.modulo || state.leccion !== cfg.leccion) {{
                         const delta = Math.max(0, (now - state.lastTick) / 1000);
-                        const totalPrev = state.accumSec + delta;
-                        if (totalPrev >= 2) {{
-                            enviar(state.usuario, "CAMBIO_VISTA", state.modulo, state.leccion, totalPrev);
-                        }}
-                        state.accumSec = 0;
+                        state.accumSec += delta;
                         state.vista = cfg.vista;
                         state.modulo = cfg.modulo;
                         state.leccion = cfg.leccion;
@@ -175,12 +203,13 @@ def _instalar_tracker_navegador(usuario: str, vista: str, modulo_titulo: str, le
                 saveState(state);
 
                 function enviar(nombre, evento, modulo, leccion, segundos) {{
+                    if (segundos < 2) return;
                     const body = JSON.stringify({{
                         nombre: nombre,
                         evento: evento,
                         modulo: modulo || "",
                         leccion: leccion || "",
-                        segundos: Math.round(Math.max(segundos, 0) * 10) / 10
+                        segundos: Math.round(segundos * 10) / 10
                     }});
                     try {{
                         if (navigator.sendBeacon) {{
@@ -236,6 +265,7 @@ def _instalar_tracker_navegador(usuario: str, vista: str, modulo_titulo: str, le
                         flush("CIERRE_O_SALIDA_NAVEGADOR");
                     }});
 
+                    // Heartbeat cada 5 minutos (300 s)
                     setInterval(function() {{
                         if (doc.hidden) return;
                         const cur = loadState();
@@ -244,15 +274,15 @@ def _instalar_tracker_navegador(usuario: str, vista: str, modulo_titulo: str, le
                         const delta = Math.max(0, (t - cur.lastTick) / 1000);
                         cur.accumSec += delta;
                         cur.lastTick = t;
-                        if (cur.accumSec >= 25) {{
+                        if (cur.accumSec >= 300) {{
                             const seg = cur.accumSec;
                             cur.accumSec = 0;
                             saveState(cur);
-                            enviar(cur.usuario, "HEARTBEAT", cur.modulo, cur.leccion, seg);
+                            enviar(cur.usuario, "HEARTBEAT_5M", cur.modulo, cur.leccion, seg);
                         }} else {{
                             saveState(cur);
                         }}
-                    }}, 10000);
+                    }}, 30000);
                 }}
             }})();
         </script>
@@ -288,7 +318,7 @@ st.markdown(
         .block-container {
             max-width: 1180px;
             padding-top: 4.9rem;
-            padding-bottom: 7.5rem;
+            padding-bottom: 8.5rem;
         }
 
         [data-testid="stHorizontalBlock"] {
@@ -529,16 +559,6 @@ st.markdown(
             color: #ffffff !important;
             box-shadow: 0 8px 18px rgba(2, 132, 199, 0.24) !important;
         }
-        @media (hover: hover) {
-            .stButton > button:hover:not(:disabled) {
-                border-color: #0369a1 !important;
-                background: #e0f2fe !important;
-            }
-            .stButton > button[kind="primary"]:hover:not(:disabled) {
-                background: linear-gradient(135deg, #0369a1 0%, #075985 100%) !important;
-                color: #ffffff !important;
-            }
-        }
 
         .btn-flotante-arriba {
             position: fixed;
@@ -559,11 +579,28 @@ st.markdown(
             border: 2px solid #ffffff;
             z-index: 999999;
             cursor: pointer;
-            transition: transform 0.18s ease, box-shadow 0.18s ease;
         }
-        .btn-flotante-arriba:hover {
-            transform: translateY(-2px) scale(1.05);
-            box-shadow: 0 14px 28px rgba(2, 132, 199, 0.48);
+
+        .btn-flotante-salir {
+            position: fixed;
+            bottom: 148px;
+            right: 20px;
+            padding: 10px 14px;
+            border-radius: 999px;
+            background: #0f172a;
+            color: #ffffff !important;
+            text-decoration: none !important;
+            font-size: 0.82rem;
+            font-weight: 700;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            box-shadow: 0 10px 24px rgba(15, 23, 42, 0.32);
+            border: 2px solid #ffffff;
+            z-index: 999999;
+        }
+        .btn-flotante-salir:hover {
+            background: #dc2626;
         }
 
         @media (max-width: 680px) {
@@ -589,6 +626,10 @@ st.markdown(
                 right: 16px;
                 width: 50px;
                 height: 50px;
+            }
+            .btn-flotante-salir {
+                bottom: 140px;
+                right: 16px;
             }
         }
     </style>
@@ -646,15 +687,24 @@ def _render_header() -> None:
     st.markdown("</div>", unsafe_allow_html=True)
 
 
-def _render_boton_flotante_arriba() -> None:
+def _render_botones_flotantes(mostrar_salir: bool) -> None:
+    salir_html = ""
+    if mostrar_salir:
+        usuario_q = urllib.parse.quote(st.session_state.get("usuario", ""))
+        salir_href = f"?nav=logout&u={usuario_q}"
+        salir_html = (
+            f'<a href="{salir_href}" target="_self" class="btn-flotante-salir" '
+            f'title="Finalizar sesión">🚪 Finalizar sesión</a>'
+        )
     st.markdown(
-        """
+        f"""
+        {salir_html}
         <a href="#top-portal" id="btn-ir-arriba" class="btn-flotante-arriba" title="Volver arriba" aria-label="Volver arriba">↑</a>
         <script>
-            (function() {
+            (function() {{
                 const btn = document.getElementById("btn-ir-arriba");
                 if (!btn) return;
-                btn.addEventListener("click", function(e) {
+                btn.addEventListener("click", function(e) {{
                     e.preventDefault();
                     const targets = [
                         document.querySelector('[data-testid="stAppViewContainer"]'),
@@ -663,14 +713,14 @@ def _render_boton_flotante_arriba() -> None:
                         document.documentElement,
                         document.body
                     ];
-                    targets.forEach(function(el) {
-                        if (el && typeof el.scrollTo === "function") {
-                            el.scrollTo({ top: 0, behavior: "smooth" });
-                        }
-                    });
-                    window.scrollTo({ top: 0, behavior: "smooth" });
-                });
-            })();
+                    targets.forEach(function(el) {{
+                        if (el && typeof el.scrollTo === "function") {{
+                            el.scrollTo({{ top: 0, behavior: "smooth" }});
+                        }}
+                    }});
+                    window.scrollTo({{ top: 0, behavior: "smooth" }});
+                }});
+            }})();
         </script>
         """,
         unsafe_allow_html=True,
@@ -730,6 +780,7 @@ def _render_video_vimeo(url: str, clave_leccion: str) -> None:
 
 def _init_state() -> None:
     st.session_state.setdefault("usuario", "")
+    st.session_state.setdefault("progreso_cargado_para", "")
     st.session_state.setdefault("inicio_sesion_ts", None)
     st.session_state.setdefault("inicio_leccion_ts", None)
     st.session_state.setdefault("leccion_activa_info", None)
@@ -739,10 +790,36 @@ def _init_state() -> None:
     st.session_state.setdefault("completadas", set())
 
 
+def _sincronizar_usuario_y_progreso(usuario: str) -> None:
+    st.session_state.usuario = usuario
+    st.query_params["u"] = usuario
+    if st.session_state.progreso_cargado_para != usuario:
+        st.session_state.completadas = _cargar_progreso_sheets(usuario)
+        st.session_state.progreso_cargado_para = usuario
+        for clave in st.session_state.completadas:
+            st.session_state[f"chk_{clave}"] = True
+
+
 def _consumir_navegacion_y_eventos() -> None:
+    u_param = st.query_params.get("u", "").strip()
+    if u_param and not st.session_state.get("usuario"):
+        _sincronizar_usuario_y_progreso(u_param)
+
     nav = st.query_params.get("nav")
-    if nav in ("back", "home"):
+    if nav in ("back", "home", "logout"):
         _cerrar_tiempo_leccion_actual("SALIDA_LECCION")
+        if nav == "logout":
+            _guardar_progreso_sheets(st.session_state.get("usuario", ""), st.session_state.completadas)
+            st.session_state.usuario = ""
+            st.session_state.progreso_cargado_para = ""
+            st.session_state.vista = "inicio"
+            st.session_state.completadas = set()
+            st.query_params.clear()
+            st.rerun()
+
+        if u_param:
+            _sincronizar_usuario_y_progreso(u_param)
+
         vista_actual = st.session_state.get("vista", "inicio")
         modulo_actual = st.session_state.get("modulo_idx", 0)
         if nav == "home":
@@ -760,6 +837,7 @@ def _consumir_navegacion_y_eventos() -> None:
     if ended_key:
         if ended_key not in st.session_state.completadas:
             st.session_state.completadas.add(ended_key)
+            _guardar_progreso_sheets(st.session_state.get("usuario", ""), st.session_state.completadas)
             _cerrar_tiempo_leccion_actual("VIDEO_COMPLETADO")
         st.session_state[f"chk_{ended_key}"] = True
         st.query_params.pop("ended_lesson", None)
@@ -780,8 +858,9 @@ def _render_barra_fija_nav(vista_actual: str) -> None:
     if vista_actual == "inicio":
         return
 
-    back_href = "?" + urllib.parse.urlencode({"nav": "back"})
-    home_href = "?" + urllib.parse.urlencode({"nav": "home"})
+    u_q = urllib.parse.quote(st.session_state.get("usuario", ""))
+    back_href = f"?nav=back&u={u_q}"
+    home_href = f"?nav=home&u={u_q}"
     st.markdown(
         f"""
         <div class="fixed-nav-bar" role="navigation" aria-label="Navegación fija">
@@ -804,7 +883,7 @@ if not st.session_state.usuario:
             <div class="portal-eyebrow">Registro de asistencia</div>
             <h2 class="access-heading" style="margin-bottom:6px;">Identifícate para acceder</h2>
             <p class="access-desc" style="margin-bottom:18px;">
-                Selecciona tu nombre en la lista o escribe el tuyo para registrar tu tiempo en la formación.
+                Selecciona tu nombre en la lista o escribe el tuyo para registrar tu tiempo y progreso.
             </p>
         """,
         unsafe_allow_html=True,
@@ -820,14 +899,14 @@ if not st.session_state.usuario:
 
     if st.button("Entrar a la formación", type="primary", use_container_width=True):
         if nombre_final:
-            st.session_state.usuario = nombre_final
+            _sincronizar_usuario_y_progreso(nombre_final)
             st.session_state.inicio_sesion_ts = time.time()
-            _registrar_en_sheets("INICIO_SESION", segundos=0)
             st.rerun()
         else:
             st.warning("Por favor, selecciona o escribe tu nombre antes de entrar.")
 
     st.markdown("</div>", unsafe_allow_html=True)
+    _render_botones_flotantes(mostrar_salir=False)
     st.stop()
 
 vista = st.session_state.vista
@@ -838,7 +917,13 @@ leccion_idx = min(max(st.session_state.leccion_idx, 0), len(lecciones) - 1)
 
 _mod_tracker = "" if vista == "inicio" else modulo["titulo"]
 _lec_tracker = lecciones[leccion_idx]["titulo"] if vista == "leccion" else ""
-_instalar_tracker_navegador(st.session_state.usuario, vista, _mod_tracker, _lec_tracker)
+_instalar_tracker_navegador(
+    st.session_state.usuario,
+    vista,
+    _mod_tracker,
+    _lec_tracker,
+    st.session_state.completadas,
+)
 
 total_lecciones = sum(len(m["lecciones"]) for m in MODULOS)
 hechas_total = len(st.session_state.completadas)
@@ -957,16 +1042,19 @@ elif vista == "leccion":
 
     _render_video_vimeo(leccion["url"], clave)
 
-    marcado = st.checkbox(
+    def _on_toggle_revisado(clave_lec: str = clave) -> None:
+        if st.session_state.get(f"chk_{clave_lec}"):
+            st.session_state.completadas.add(clave_lec)
+        else:
+            st.session_state.completadas.discard(clave_lec)
+        _guardar_progreso_sheets(st.session_state.usuario, st.session_state.completadas)
+
+    st.checkbox(
         "Marcar este vídeo como revisado",
         value=(clave in st.session_state.completadas),
         key=f"chk_{clave}",
+        on_change=_on_toggle_revisado,
     )
-    if marcado and clave not in st.session_state.completadas:
-        st.session_state.completadas.add(clave)
-        _cerrar_tiempo_leccion_actual("VIDEO_MARCADO_REVISADO")
-    elif not marcado:
-        st.session_state.completadas.discard(clave)
 
     st.write("")
     p_col, n_col = st.columns(2, gap="large")
@@ -985,4 +1073,4 @@ elif vista == "leccion":
 
     st.markdown("</div>", unsafe_allow_html=True)
 
-_render_boton_flotante_arriba()
+_render_botones_flotantes(mostrar_salir=True)
