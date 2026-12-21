@@ -75,8 +75,8 @@ st.markdown(
 
         .block-container {
             max-width: 1180px;
-            padding-top: 1.1rem;
-            padding-bottom: 5.5rem;
+            padding-top: 4.9rem;
+            padding-bottom: 7.5rem;
         }
 
         [data-testid="stHorizontalBlock"] {
@@ -84,25 +84,26 @@ st.markdown(
             margin-bottom: 0.9rem;
         }
 
-        /* Barra de navegación pegajosa (sticky) visible al hacer scroll */
-        .sticky-nav-anchor {
-            position: sticky;
-            top: 0.55rem;
-            z-index: 9990;
-            margin-bottom: 0.85rem;
-        }
-        div[data-testid="stVerticalBlock"]:has(> div.sticky-nav-anchor) + div[data-testid="stHorizontalBlock"],
-        .sticky-nav-bar {
-            position: sticky;
-            top: 3.35rem;
-            z-index: 9990;
+        /* Barra fija superior para ← y 🏠 Inicio */
+        .fixed-nav-bar {
+            position: fixed;
+            top: 0.65rem;
+            left: 1rem;
+            z-index: 99950;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
             background: rgba(255, 255, 255, 0.96);
             backdrop-filter: blur(12px);
-            border: 1px solid rgba(15, 23, 42, 0.14);
+            border: 1.5px solid rgba(2, 132, 199, 0.35);
             border-radius: 16px;
-            padding: 8px 12px;
-            box-shadow: 0 10px 26px rgba(15, 23, 42, 0.12);
-            margin-bottom: 1rem !important;
+            padding: 6px 10px;
+            box-shadow: 0 10px 26px rgba(15, 23, 42, 0.14);
+        }
+        .fixed-nav-bar .stButton > button {
+            min-height: 38px !important;
+            padding: 0 12px !important;
+            white-space: nowrap !important;
         }
 
         .portal-banner {
@@ -293,10 +294,10 @@ st.markdown(
             }
         }
 
-        /* Botón flotante para volver arriba (optimizado para móvil) */
+        /* Botón flotante para volver arriba por encima de "Manage app" */
         .btn-flotante-arriba {
             position: fixed;
-            bottom: 24px;
+            bottom: 84px;
             right: 20px;
             width: 52px;
             height: 52px;
@@ -321,6 +322,13 @@ st.markdown(
         }
 
         @media (max-width: 680px) {
+            .block-container {
+                padding-top: 4.7rem;
+            }
+            .fixed-nav-bar {
+                top: 0.5rem;
+                left: 0.65rem;
+            }
             .portal-banner {
                 flex-direction: column;
                 align-items: flex-start;
@@ -332,7 +340,7 @@ st.markdown(
                 border-radius: 18px;
             }
             .btn-flotante-arriba {
-                bottom: 20px;
+                bottom: 78px;
                 right: 16px;
                 width: 50px;
                 height: 50px;
@@ -494,8 +502,8 @@ def _render_barra_superior_nav(vista_actual: str, modulo_idx_actual: int) -> Non
     if vista_actual == "inicio":
         return
 
-    st.markdown('<div class="sticky-nav-anchor"></div>', unsafe_allow_html=True)
-    col_back, col_home, col_spacer = st.columns([1.1, 2.0, 8.9], gap="small", vertical_alignment="center")
+    st.markdown('<div class="fixed-nav-bar" id="fixed-nav-bar">', unsafe_allow_html=True)
+    col_back, col_home = st.columns([0.42, 0.58], gap="small")
     with col_back:
         if st.button("←", key="top_arrow_back", help="Volver atrás", use_container_width=True):
             if vista_actual == "leccion":
@@ -505,6 +513,28 @@ def _render_barra_superior_nav(vista_actual: str, modulo_idx_actual: int) -> Non
     with col_home:
         if st.button("🏠 Inicio", key="top_btn_home", use_container_width=True):
             _ir_a_vista("inicio")
+    st.markdown("</div>", unsafe_allow_html=True)
+
+    # Mueve el contenedor de Streamlit que envuelve los botones a .fixed-nav-bar
+    # para que position: fixed afecte a ambos botones reales al hacer scroll.
+    components.html(
+        """
+        <script>
+            (function() {
+                const doc = window.parent.document;
+                const bar = doc.getElementById("fixed-nav-bar");
+                if (!bar) return;
+                const block = bar.closest('[data-testid="stVerticalBlock"]');
+                if (!block) return;
+                const next = block.nextElementSibling;
+                if (next && next.querySelector('button') && !bar.contains(next)) {
+                    bar.appendChild(next);
+                }
+            })();
+        </script>
+        """,
+        height=0,
+    )
 
 
 _init_state()
