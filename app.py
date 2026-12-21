@@ -8,6 +8,7 @@ import streamlit.components.v1 as components
 
 TITULO_PORTAL = "FORMACIÓN AZENTIS LA RED"
 LOGO_FILENAME = "AZENTIS-SIN-FONDO.png"
+INACTIVIDAD_SEGUNDOS = 300  # 5 minutos
 
 DEFAULT_GOOGLE_SCRIPT_URL = (
     "https://script.google.com/macros/s/"
@@ -157,12 +158,38 @@ def _cerrar_tiempo_leccion_actual(evento: str = "TIEMPO_LECCION") -> None:
     st.session_state.leccion_activa_info = None
 
 
+def _cerrar_sesion_por_inactividad() -> None:
+    usuario_saliente = st.session_state.get("usuario", "").strip()
+    if usuario_saliente:
+        _cerrar_tiempo_leccion_actual("TIMEOUT_INACTIVIDAD_5M")
+        _guardar_progreso_sheets(usuario_saliente, st.session_state.completadas)
+    st.session_state.usuario = ""
+    st.session_state.progreso_cargado_para = ""
+    st.session_state.vista = "inicio"
+    st.session_state.completadas = set()
+    st.session_state.aviso_completada = ""
+    st.session_state.ultima_actividad_ts = None
+    st.query_params.clear()
+    st.rerun()
+
+
+def _comprobar_timeout_servidor() -> None:
+    if not st.session_state.get("usuario"):
+        return
+    ahora = time.time()
+    ultimo = st.session_state.get("ultima_actividad_ts")
+    if ultimo is not None and (ahora - ultimo) >= INACTIVIDAD_SEGUNDOS:
+        _cerrar_sesion_por_inactividad()
+    st.session_state.ultima_actividad_ts = ahora
+
+
 def _instalar_tracker_navegador(
     usuario: str,
     vista: str,
     modulo_titulo: str,
     leccion_titulo: str,
     completadas: set[str],
+    inactividad_seg: int = INACTIVIDAD_SEGUNDOS,
 ) -> None:
     if not usuario or not GOOGLE_SCRIPT_URL:
         return
@@ -173,6 +200,7 @@ def _instalar_tracker_navegador(
         "modulo": modulo_titulo,
         "leccion": leccion_titulo,
         "completadas": sorted(completadas),
+        "idleMs": max(1, int(inactividad_seg)) * 1000,
     })
     components.html(
         f"""
@@ -263,9 +291,19 @@ def _instalar_tracker_navegador(
                 }}
 
                 parentWin.__azentisCurrentUser = cfg.usuario;
+                parentWin.__azentisIdleMs = cfg.idleMs;
+                parentWin.__azentisLastActivity = Date.now();
 
                 if (!parentWin.__azentisTrackerBound) {{
                     parentWin.__azentisTrackerBound = true;
+
+                    function marcarActividad() {{
+                        parentWin.__azentisLastActivity = Date.now();
+                    }}
+
+                    ["pointerdown", "keydown", "scroll", "touchstart", "mousemove"].forEach(function(evName) {{
+                        parentWin.addEventListener(evName, marcarActividad, {{ passive: true }});
+                    }});
 
                     doc.addEventListener("visibilitychange", function() {{
                         if (doc.hidden) {{
@@ -303,6 +341,24 @@ def _instalar_tracker_navegador(
                             saveState(cur);
                         }}
                     }}, 30000);
+
+                    parentWin.__azentisIdleInterval = setInterval(function() {{
+                        const activeUser = parentWin.__azentisCurrentUser;
+                        const limitMs = parentWin.__azentisIdleMs || (5 * 60 * 1000);
+                        const lastAct = parentWin.__azentisLastActivity || Date.now();
+                        if (!activeUser) return;
+                        if (Date.now() - lastAct >= limitMs) {{
+                            clearInterval(parentWin.__azentisIdleInterval);
+                            parentWin.__azentisTrackerBound = false;
+                            flush("TIMEOUT_INACTIVIDAD_5M");
+                            try {{
+                                const u = new URL(parentWin.location.href);
+                                u.searchParams.set("nav", "logout");
+                                u.searchParams.set("u", activeUser);
+                                parentWin.location.replace(u.toString());
+                            }} catch (e) {{}}
+                        }}
+                    }}, 15000);
                 }}
             }})();
         </script>
@@ -816,11 +872,13 @@ def _init_state() -> None:
     st.session_state.setdefault("leccion_idx", 0)
     st.session_state.setdefault("completadas", set())
     st.session_state.setdefault("aviso_completada", "")
+    st.session_state.setdefault("ultima_actividad_ts", None)
 
 
 def _sincronizar_usuario_y_progreso(usuario: str) -> None:
     usuario = usuario.strip()
     st.session_state.usuario = usuario
+    st.session_state.ultima_actividad_ts = time.time()
     st.query_params["u"] = usuario
     if st.session_state.progreso_cargado_para != usuario:
         cargadas = _cargar_progreso_sheets(usuario)
@@ -844,6 +902,7 @@ def _consumir_navegacion_y_eventos() -> None:
             st.session_state.vista = "inicio"
             st.session_state.completadas = set()
             st.session_state.aviso_completada = ""
+            st.session_state.ultima_actividad_ts = None
             st.query_params.clear()
             st.rerun()
 
@@ -860,6 +919,7 @@ def _consumir_navegacion_y_eventos() -> None:
         elif nav == "back":
             st.session_state.vista = "modulo" if vista_actual == "leccion" else "inicio"
             st.session_state.modulo_idx = modulo_actual
+        st.session_state.ultima_actividad_ts = time.time()
         st.query_params.pop("nav", None)
         st.rerun()
 
@@ -867,6 +927,7 @@ def _consumir_navegacion_y_eventos() -> None:
 def _ir_a_vista(vista: str, modulo_idx: int | None = None, leccion_idx: int | None = None) -> None:
     if st.session_state.get("vista") == "leccion":
         _cerrar_tiempo_leccion_actual("CAMBIO_LECCION")
+    st.session_state.ultima_actividad_ts = time.time()
     st.session_state.vista = vista
     if modulo_idx is not None:
         st.session_state.modulo_idx = modulo_idx
@@ -895,6 +956,7 @@ def _render_barra_fija_nav(vista_actual: str) -> None:
 
 _init_state()
 _consumir_navegacion_y_eventos()
+_comprobar_timeout_servidor()
 
 if not st.session_state.usuario:
     _render_header()
@@ -946,6 +1008,7 @@ _instalar_tracker_navegador(
     _mod_tracker,
     _lec_tracker,
     st.session_state.completadas,
+    INACTIVIDAD_SEGUNDOS,
 )
 
 total_lecciones = sum(len(m["lecciones"]) for m in MODULOS)
@@ -1074,6 +1137,7 @@ elif vista == "leccion":
         )
     else:
         if st.button("Confirmar que he terminado el vídeo", key=f"btn_confirm_{clave}", use_container_width=True):
+            st.session_state.ultima_actividad_ts = time.time()
             _marcar_leccion_completada(st.session_state.usuario, clave)
             st.rerun()
 
