@@ -264,18 +264,26 @@ def _instalar_tracker_navegador(
                     }}
                 }}
 
+                parentWin.__azentisCurrentUser = cfg.usuario;
+
                 if (!parentWin.__azentisTrackerBound) {{
                     parentWin.__azentisTrackerBound = true;
 
                     parentWin.addEventListener("message", function(ev) {{
                         const d = ev && ev.data;
                         if (!d || d.type !== "AZENTIS_VIMEO_ENDED" || !d.clave) return;
+                        const activeUser = parentWin.__azentisCurrentUser || cfg.usuario;
+                        const guardKey = "azentis_ended_sent_" + activeUser + "_" + d.clave;
+                        try {{
+                            if (parentWin.sessionStorage.getItem(guardKey) === "1") return;
+                            parentWin.sessionStorage.setItem(guardKey, "1");
+                        }} catch (e) {{}}
                         guardarProgresoBackup(d.clave);
                         try {{
                             const u = new URL(parentWin.location.href);
-                            u.searchParams.set("u", cfg.usuario);
+                            u.searchParams.set("u", activeUser);
                             u.searchParams.set("ended_lesson", d.clave);
-                            parentWin.location.href = u.toString();
+                            parentWin.location.replace(u.toString());
                         }} catch (e) {{}}
                     }});
 
@@ -294,7 +302,6 @@ def _instalar_tracker_navegador(
                     parentWin.addEventListener("pagehide", function() {{
                         flush("CIERRE_O_SALIDA_NAVEGADOR");
                     }});
-
                     parentWin.addEventListener("beforeunload", function() {{
                         flush("CIERRE_O_SALIDA_NAVEGADOR");
                     }});
@@ -803,13 +810,6 @@ def _render_video_vimeo(url: str, clave_leccion: str) -> None:
                 try {{
                     window.parent.postMessage({{ type: "AZENTIS_VIMEO_ENDED", clave: clave }}, "*");
                 }} catch (e) {{}}
-                try {{
-                    const parentUrl = new URL(window.parent.location.href);
-                    const u = parentUrl.searchParams.get("u") || "";
-                    if (u) parentUrl.searchParams.set("u", u);
-                    parentUrl.searchParams.set("ended_lesson", clave);
-                    window.parent.location.href = parentUrl.toString();
-                }} catch (e) {{}}
             }}
 
             window.addEventListener("message", function(ev) {{
@@ -817,8 +817,7 @@ def _render_video_vimeo(url: str, clave_leccion: str) -> None:
                 if (typeof data === "string") {{
                     try {{ data = JSON.parse(data); }} catch (e) {{ return; }}
                 }}
-                if (!data) return;
-                if (data.event === "finish" || (data.data && data.data.event === "finish")) {{
+                if (data && (data.event === "finish" || (data.data && data.data.event === "finish"))) {{
                     dispararFin();
                 }}
             }});
@@ -851,7 +850,6 @@ def _render_video_vimeo(url: str, clave_leccion: str) -> None:
 def _init_state() -> None:
     st.session_state.setdefault("usuario", "")
     st.session_state.setdefault("progreso_cargado_para", "")
-    st.session_state.setdefault("inicio_sesion_ts", None)
     st.session_state.setdefault("inicio_leccion_ts", None)
     st.session_state.setdefault("leccion_activa_info", None)
     st.session_state.setdefault("vista", "inicio")
@@ -882,7 +880,6 @@ def _consumir_navegacion_y_eventos() -> None:
             _guardar_progreso_sheets(usuario_saliente, st.session_state.completadas)
             st.session_state.usuario = ""
             st.session_state.progreso_cargado_para = ""
-            st.session_state.inicio_sesion_ts = None
             st.session_state.vista = "inicio"
             st.session_state.completadas = set()
             st.query_params.clear()
@@ -899,17 +896,16 @@ def _consumir_navegacion_y_eventos() -> None:
         if nav == "home":
             st.session_state.vista = "inicio"
         elif nav == "back":
-            if vista_actual == "leccion":
-                st.session_state.vista = "modulo"
-                st.session_state.modulo_idx = modulo_actual
-            else:
-                st.session_state.vista = "inicio"
-        st.query_params["nav"] = ""
+            st.session_state.vista = "modulo" if vista_actual == "leccion" else "inicio"
+            st.session_state.modulo_idx = modulo_actual
         st.query_params.pop("nav", None)
         st.rerun()
 
     ended_key = st.query_params.get("ended_lesson")
     if ended_key:
+        usuario_act = st.session_state.get("usuario", "") or u_param
+        if usuario_act:
+            _sincronizar_usuario_y_progreso(usuario_act)
         if ":" in ended_key:
             mod_id_ended, lec_id_ended = ended_key.split(":", 1)
             for m_i, mod_item in enumerate(MODULOS):
@@ -922,10 +918,9 @@ def _consumir_navegacion_y_eventos() -> None:
                             break
                     break
         st.session_state.completadas.add(ended_key)
-        _guardar_progreso_sheets(st.session_state.get("usuario", ""), st.session_state.completadas)
-        usuario_act = st.session_state.get("usuario", "")
+        _guardar_progreso_sheets(usuario_act, st.session_state.completadas)
         if usuario_act:
-            st.session_state[f"chk_{usuario_act}_{ended_key}"] = True
+            st.session_state.pop(f"chk_{usuario_act}_{ended_key}", None)
         st.query_params.pop("ended_lesson", None)
         st.rerun()
 
@@ -988,11 +983,9 @@ if not st.session_state.usuario:
         elif seleccion != "-- Selecciona tu nombre --":
             nombre_final = seleccion
 
-        st.write("")
         if st.button("Entrar a la formación", type="primary", use_container_width=True):
             if nombre_final:
                 _sincronizar_usuario_y_progreso(nombre_final)
-                st.session_state.inicio_sesion_ts = time.time()
                 st.rerun()
             else:
                 st.warning("Por favor, selecciona o escribe tu nombre antes de entrar.")
@@ -1147,7 +1140,6 @@ elif vista == "leccion":
             st.session_state.completadas.discard(clave)
         _guardar_progreso_sheets(st.session_state.usuario, st.session_state.completadas)
 
-    st.write("")
     p_col, n_col = st.columns(2, gap="large")
     with p_col:
         if st.button("← Anterior", key="btn_prev", disabled=(leccion_idx == 0), use_container_width=True):
