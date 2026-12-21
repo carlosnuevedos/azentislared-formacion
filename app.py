@@ -229,6 +229,27 @@ def _instalar_tracker_navegador(
                     }} catch (e) {{}}
                 }}
 
+                function guardarProgresoBackup(clave) {{
+                    try {{
+                        const prev = JSON.parse(parentWin.localStorage.getItem(PROG_KEY) || "[]");
+                        const setProg = new Set(Array.isArray(prev) ? prev : []);
+                        setProg.add(clave);
+                        const arr = Array.from(setProg).sort();
+                        parentWin.localStorage.setItem(PROG_KEY, JSON.stringify(arr));
+                        fetch(cfg.url, {{
+                            method: "POST",
+                            mode: "no-cors",
+                            keepalive: true,
+                            headers: {{ "Content-Type": "text/plain;charset=UTF-8" }},
+                            body: JSON.stringify({{
+                                tipo: "PROGRESO",
+                                nombre: cfg.usuario,
+                                completadas: arr
+                            }})
+                        }}).catch(function() {{}});
+                    }} catch (e) {{}}
+                }}
+
                 function flush(evento) {{
                     const cur = loadState();
                     if (!cur || !cur.usuario) return;
@@ -245,6 +266,18 @@ def _instalar_tracker_navegador(
 
                 if (!parentWin.__azentisTrackerBound) {{
                     parentWin.__azentisTrackerBound = true;
+
+                    parentWin.addEventListener("message", function(ev) {{
+                        const d = ev && ev.data;
+                        if (!d || d.type !== "AZENTIS_VIMEO_ENDED" || !d.clave) return;
+                        guardarProgresoBackup(d.clave);
+                        try {{
+                            const u = new URL(parentWin.location.href);
+                            u.searchParams.set("u", cfg.usuario);
+                            u.searchParams.set("ended_lesson", d.clave);
+                            parentWin.location.replace(u.toString());
+                        }} catch (e) {{}}
+                    }});
 
                     doc.addEventListener("visibilitychange", function() {{
                         if (doc.hidden) {{
@@ -266,7 +299,6 @@ def _instalar_tracker_navegador(
                         flush("CIERRE_O_SALIDA_NAVEGADOR");
                     }});
 
-                    // Heartbeat cada 30 segundos para captar vídeos cortos con precisión
                     setInterval(function() {{
                         if (doc.hidden) return;
                         const cur = loadState();
@@ -318,7 +350,7 @@ st.markdown(
 
         .block-container {
             max-width: 1180px;
-            padding-top: 4.9rem;
+            padding-top: 5.5rem;
             padding-bottom: 8.5rem;
         }
 
@@ -375,7 +407,7 @@ st.markdown(
             backdrop-filter: blur(12px);
             border: 1px solid rgba(15, 23, 42, 0.10);
             box-shadow: 0 16px 36px rgba(15, 23, 42, 0.08);
-            margin-bottom: 1.5rem;
+            margin-bottom: 2.0rem;
         }
         .portal-eyebrow {
             font-size: 0.75rem;
@@ -405,13 +437,23 @@ st.markdown(
         }
 
         .access-shell {
-            background: rgba(255, 255, 255, 0.88);
+            background: rgba(255, 255, 255, 0.90);
             backdrop-filter: blur(12px);
             border: 1px solid rgba(15, 23, 42, 0.10);
             border-radius: 24px;
             padding: 26px;
             box-shadow: 0 18px 42px rgba(15, 23, 42, 0.08);
             margin-bottom: 1.6rem;
+        }
+        .login-card {
+            max-width: 460px;
+            margin: 1.25rem auto 0 auto;
+            background: rgba(255, 255, 255, 0.94);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(15, 23, 42, 0.10);
+            border-radius: 24px;
+            padding: 28px 26px 26px 26px;
+            box-shadow: 0 18px 42px rgba(15, 23, 42, 0.08);
         }
         .access-top {
             display: flex;
@@ -606,7 +648,7 @@ st.markdown(
 
         @media (max-width: 680px) {
             .block-container {
-                padding-top: 5.1rem;
+                padding-top: 5.5rem;
             }
             .fixed-nav-bar {
                 top: 3.75rem;
@@ -616,9 +658,9 @@ st.markdown(
                 flex-direction: column;
                 align-items: flex-start;
                 padding: 18px;
-                margin-bottom: 1.2rem;
+                margin-bottom: 1.5rem;
             }
-            .access-shell {
+            .access-shell, .login-card {
                 padding: 18px 16px;
                 border-radius: 18px;
             }
@@ -754,12 +796,12 @@ def _render_video_vimeo(url: str, clave_leccion: str) -> None:
             const iframe = document.getElementById("vimeo-frame-{vimeo_id}");
             if (!iframe || typeof Vimeo === "undefined") return;
             const player = new Vimeo.Player(iframe);
+            let notified = false;
             player.on("ended", function() {{
+                if (notified) return;
+                notified = true;
                 try {{
-                    const parentUrl = new URL(window.parent.location.href);
-                    parentUrl.searchParams.set("ended_lesson", "{clave_leccion}");
-                    window.parent.history.replaceState({{}}, "", parentUrl.toString());
-                    window.parent.dispatchEvent(new PopStateEvent("popstate"));
+                    window.parent.postMessage({{ type: "AZENTIS_VIMEO_ENDED", clave: "{clave_leccion}" }}, "*");
                 }} catch (e) {{}}
             }});
         }})();
@@ -841,6 +883,12 @@ def _consumir_navegacion_y_eventos() -> None:
 
     ended_key = st.query_params.get("ended_lesson")
     if ended_key:
+        if ":" in ended_key:
+            mod_id_ended = ended_key.split(":", 1)[0]
+            for m_i, mod_item in enumerate(MODULOS):
+                if mod_item["id"] == mod_id_ended:
+                    st.session_state.modulo_idx = m_i
+                    break
         if ended_key not in st.session_state.completadas:
             st.session_state.completadas.add(ended_key)
             _guardar_progreso_sheets(st.session_state.get("usuario", ""), st.session_state.completadas)
@@ -881,35 +929,38 @@ _consumir_navegacion_y_eventos()
 
 if not st.session_state.usuario:
     _render_header()
-    st.markdown(
-        """
-        <div class="access-shell" style="max-width:620px;margin:0 auto;">
-            <div class="portal-eyebrow">Registro de asistencia</div>
-            <h2 class="access-heading" style="margin-bottom:6px;">Identifícate para acceder</h2>
-            <p class="access-desc" style="margin-bottom:18px;">
-                Selecciona tu nombre en la lista o escribe el tuyo para registrar tu tiempo y progreso.
-            </p>
-        """,
-        unsafe_allow_html=True,
-    )
+    _, col_login, _ = st.columns([1, 1.4, 1])
+    with col_login:
+        st.markdown(
+            """
+            <div class="login-card">
+                <div class="portal-eyebrow">Registro de asistencia</div>
+                <h2 class="access-heading" style="margin-bottom:6px;">Identifícate para acceder</h2>
+                <p class="access-desc" style="margin-bottom:20px;">
+                    Selecciona tu nombre en la lista o escribe el tuyo para registrar tu tiempo y progreso.
+                </p>
+            """,
+            unsafe_allow_html=True,
+        )
 
-    opciones = ["-- Selecciona tu nombre --"] + COMPANEROS + [OPCION_OTRO]
-    seleccion = st.selectbox("Nombre", opciones, label_visibility="collapsed")
-    nombre_final = ""
-    if seleccion == OPCION_OTRO:
-        nombre_final = st.text_input("Escribe tu nombre y apellido", placeholder="Ej: Juan Pérez").strip()
-    elif seleccion != "-- Selecciona tu nombre --":
-        nombre_final = seleccion
+        opciones = ["-- Selecciona tu nombre --"] + COMPANEROS + [OPCION_OTRO]
+        seleccion = st.selectbox("Nombre", opciones, label_visibility="collapsed")
+        nombre_final = ""
+        if seleccion == OPCION_OTRO:
+            nombre_final = st.text_input("Escribe tu nombre y apellido", placeholder="Ej: Juan Pérez").strip()
+        elif seleccion != "-- Selecciona tu nombre --":
+            nombre_final = seleccion
 
-    if st.button("Entrar a la formación", type="primary", use_container_width=True):
-        if nombre_final:
-            _sincronizar_usuario_y_progreso(nombre_final)
-            st.session_state.inicio_sesion_ts = time.time()
-            st.rerun()
-        else:
-            st.warning("Por favor, selecciona o escribe tu nombre antes de entrar.")
+        st.write("")
+        if st.button("Entrar a la formación", type="primary", use_container_width=True):
+            if nombre_final:
+                _sincronizar_usuario_y_progreso(nombre_final)
+                st.session_state.inicio_sesion_ts = time.time()
+                st.rerun()
+            else:
+                st.warning("Por favor, selecciona o escribe tu nombre antes de entrar.")
 
-    st.markdown("</div>", unsafe_allow_html=True)
+        st.markdown("</div>", unsafe_allow_html=True)
     _render_botones_flotantes(mostrar_salir=False)
     st.stop()
 
